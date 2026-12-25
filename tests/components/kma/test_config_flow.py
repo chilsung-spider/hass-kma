@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
+import pytest
 from homeassistant import config_entries
 from homeassistant.const import CONF_SOURCE
 from homeassistant.core import HomeAssistant
-from homeassistant.data_entry_flow import FlowResultType
+from homeassistant.data_entry_flow import FlowResultType, InvalidData
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.kma.api import KmaApiError, KmaAuthError
@@ -211,17 +212,44 @@ async def test_options_flow(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
 ) -> None:
-    """Test options flow for scan_interval."""
+    """Test options flow for services, minimum interval and daily limit."""
     result = await hass.config_entries.options.async_init(mock_config_entry.entry_id)
     assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == "init"
 
     result2 = await hass.config_entries.options.async_configure(
         result["flow_id"],
-        {"scan_interval": 20},
+        {"services": ["ncst", "pm10"], "scan_interval": 120, "daily_limit": 500},
     )
     assert result2["type"] is FlowResultType.CREATE_ENTRY
-    assert result2["data"] == {"scan_interval": 20}
+    assert result2["data"] == {
+        "services": ["ncst", "pm10"],
+        "scan_interval": 120,
+        "daily_limit": 500,
+    }
+
+
+@pytest.mark.parametrize(
+    "out_of_range",
+    [
+        {"scan_interval": 59},
+        {"scan_interval": 721},
+        {"daily_limit": 49},
+        {"daily_limit": 5001},
+        {"services": ["unknown_service"]},
+    ],
+)
+async def test_options_flow_rejects_values_out_of_range(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    out_of_range: dict,
+) -> None:
+    result = await hass.config_entries.options.async_init(mock_config_entry.entry_id)
+    valid = {"services": ["ncst"], "scan_interval": 60, "daily_limit": 300}
+    with pytest.raises(InvalidData):
+        await hass.config_entries.options.async_configure(
+            result["flow_id"], {**valid, **out_of_range}
+        )
 
 
 def test_aws_station_catalog_is_public_and_complete() -> None:

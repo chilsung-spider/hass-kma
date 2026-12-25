@@ -49,22 +49,22 @@
 
 | 기기 | 센서 ID (예시: Home 구역) | 센서 이름 | 사용 API | 예시 값 | 갱신 주기 |
 | --- | --- | --- | --- | --- | --- |
-| 날씨 | `weather.home` | 날씨 (Weather) | 동네예보 (`getVilageFcst`) | `sunny`(맑음) 등 HA 표준 condition | 10분 |
-| Zone 기기 | `sensor.home_temperature` | 기온 | 동네예보 | `22.5` ℃ | 10분 |
-| Zone 기기 | `sensor.home_humidity` | 습도 | 동네예보 | `65` % | 10분 |
-| Zone 기기 | `sensor.home_wind_speed` | 풍속 | 동네예보 | `3.2` m/s | 10분 |
-| Zone 기기 | `sensor.home_pop` | 강수확률 | 동네예보 | `30` % | 10분 |
-| Zone 기기 | `sensor.home_precipitation` | 1시간 강수량 | 동네예보 | `0.0` / `5.0` mm | 10분 |
-| Zone 기기 | `sensor.home_snowfall` | 1시간 예상 신적설 | 동네예보(SNO) | `0.0` / `2.0` cm | 10분 |
-| Zone 기기 | `sensor.home_apparent_temperature` | 체감온도 | Steadman 공식 | `21.8` ℃ | 10분 |
-| Zone 기기 | `sensor.home_dew_point` | 이슬점 | Magnus-Tetens 공식 | `15.2` ℃ | 10분 |
-| Zone 기기 | `sensor.home_discomfort_index` | 불쾌지수 | 기온·습도 기반 | `72.3` | 10분 |
-| Zone 기기 | `sensor.home_pm10` | 미세먼지(PM10) | PM10 관측자료 | `28` ㎍/㎥ | 10분 |
-| Zone 기기 | `sensor.home_uv_index` | 자외선지수 | `LivingWthrIdxServiceV3` | `6` | 10분 |
-| Zone 기기 | `binary_sensor.home_warning` | 기상특보 안전 센서 | 기상특보현황 | `off` / `on` | 10분 |
-| Zone 기기 | `button.home_refresh` | 수동 새로고침 버튼 | 홈어시스턴트 동작 | 클릭 시 즉시 갱신 | 수동 |
-| Hub 기기 | `image.kma_radar_image` | 레이더 합성 영상 | `typ04/rdr_cmp_file.php` | 상태=갱신시각, 화면=PNG | 10분 |
-| Hub 기기 | `image.kma_satellite_image` | 위성(GK2A) 적외 영상 | `typ03/nph-gk2a_img` | 상태=갱신시각, 화면=PNG | 10분 |
+| 날씨 | `weather.home` | 날씨 (Weather) | 동네예보 (`getVilageFcst`) | `sunny`(맑음) 등 HA 표준 condition | 1시간 |
+| Zone 기기 | `sensor.home_temperature` | 기온 | 동네예보 | `22.5` ℃ | 1시간 |
+| Zone 기기 | `sensor.home_humidity` | 습도 | 동네예보 | `65` % | 1시간 |
+| Zone 기기 | `sensor.home_wind_speed` | 풍속 | 동네예보 | `3.2` m/s | 1시간 |
+| Zone 기기 | `sensor.home_pop` | 강수확률 | 동네예보 | `30` % | 3시간 |
+| Zone 기기 | `sensor.home_precipitation` | 1시간 강수량 | 동네예보 | `0.0` / `5.0` mm | 1시간 |
+| Zone 기기 | `sensor.home_snowfall` | 1시간 예상 신적설 | 동네예보(SNO) | `0.0` / `2.0` cm | 3시간 |
+| Zone 기기 | `sensor.home_apparent_temperature` | 체감온도 | Steadman 공식 | `21.8` ℃ | 1시간 |
+| Zone 기기 | `sensor.home_dew_point` | 이슬점 | Magnus-Tetens 공식 | `15.2` ℃ | 1시간 |
+| Zone 기기 | `sensor.home_discomfort_index` | 불쾌지수 | 기온·습도 기반 | `72.3` | 1시간 |
+| Zone 기기 | `sensor.home_pm10` | 미세먼지(PM10) | PM10 관측자료 | `28` ㎍/㎥ | 3시간 |
+| Zone 기기 | `sensor.home_uv_index` | 자외선지수 | `LivingWthrIdxServiceV3` | `6` | 3시간 |
+| Zone 기기 | `binary_sensor.home_weather_warning` | 기상특보 안전 센서 | 기상특보현황 | `off` / `on` | 1시간 |
+| Zone 기기 | `button.home_manual_refresh` | 수동 새로고침 버튼 | 홈어시스턴트 동작 | 클릭 시 즉시 갱신 | 수동 |
+| Hub 기기 | `image.kma_radar_image` | 레이더 합성 영상 | `typ04/rdr_cmp_file.php` | 상태=갱신시각, 화면=PNG | 3시간 |
+| Hub 기기 | `image.kma_satellite_image` | 위성(GK2A) 적외 영상 | `typ03/nph-gk2a_img` | 상태=갱신시각, 화면=PNG | 3시간 |
 | AWS 기기 | `sensor.aws_108_temperature` | 기온 (1분 실측) | 관측소 1분 자료 | `23.1` ℃ | 5분 (301초) |
 | AWS 기기 | `sensor.aws_108_humidity` | 습도 (1분 실측) | 관측소 1분 자료 | `71.0` % | 5분 (301초) |
 
@@ -74,4 +74,8 @@
 
 **설정 → 기기 및 서비스 → 기상청 APIhub → 구성**에서 다음 옵션을 조정할 수 있습니다:
 
-- **데이터 갱신 주기**: 기본 10분 (5분 ~ 180분 범위 설정 가능). AWS 관측소 실측값은 5분(301초) 고정입니다.
+- **서비스**: 호출할 APIhub 서비스. 기본값은 현재 날씨, 초단기예보, 동네예보, 육상예보, 기상특보입니다. 끈 서비스는 호출하지 않으며 해당 엔티티도 만들지 않습니다.
+- **최소 간격**: 기본 60분, 60~720분. 이보다 자주 호출하는 모든 서비스를 늦추며 이미지와 허브 서비스에도 적용됩니다.
+- **하루 호출 한도**: 기본 300회, 50~5,000회. 마지막 50회는 현재 날씨에만 씁니다.
+
+기본값이면 지역 하나당 평소 하루 약 84회 호출합니다. AWS 관측소는 항상 5분(301초)마다 갱신해 하루 약 290회를 더 호출하므로, 추가하기 전에 하루 호출 한도를 늘려 주세요. 서비스별 간격과 기상청에 연결할 수 없을 때의 동작은 [README](../../README.ko.md#서비스-호출-한도-기본값)를 참고하세요.

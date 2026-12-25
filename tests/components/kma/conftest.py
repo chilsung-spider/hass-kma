@@ -32,7 +32,9 @@ from custom_components.kma.api import (
 )
 from custom_components.kma.config_flow import CONF_ZONE_ID
 from custom_components.kma.const import (
+    ALL_SERVICES,
     CONF_AWS_STATION_ID,
+    CONF_SERVICES,
     DOMAIN,
     SUBENTRY_TYPE_AWS_STATION,
     SUBENTRY_TYPE_ZONE,
@@ -94,6 +96,11 @@ def make_village_forecasts() -> list[VillageForecast]:
     ]
 
 
+@pytest.fixture(autouse=True)
+def _in_memory_storage(hass_storage: dict[str, Any]) -> None:
+    """Keep saved call records out of the test configuration directory."""
+
+
 @pytest.fixture
 def sample_aws_observation() -> AwsObservation:
     """Fixture for sample AWS observation."""
@@ -133,9 +140,10 @@ def sample_ultra_ncst():
     """Fixture for ultra short-term current status."""
     from custom_components.kma.api import UltraNcst
 
+    now = datetime.datetime.now(_KST)
     return UltraNcst(
-        base_date="20261018",
-        base_time="1200",
+        base_date=now.strftime("%Y%m%d"),
+        base_time=now.strftime("%H00"),
         t1h=22.5,
         rn1=0.0,
         reh=60.0,
@@ -296,11 +304,13 @@ def mock_kma_api(
 
 @pytest.fixture
 def mock_config_entry(hass: HomeAssistant) -> MockConfigEntry:
-    """Create a mock KMA config entry with zone and AWS station subentries."""
+    """Create a mock KMA config entry with a zone, an AWS station and every service."""
     entry = MockConfigEntry(
         domain=DOMAIN,
         title="기상청 APIhub",
         data={"auth_key": "test_auth_key"},
+        options={CONF_SERVICES: ALL_SERVICES},
+        minor_version=2,
         unique_id="test_auth_key",
         subentries_data=[
             {

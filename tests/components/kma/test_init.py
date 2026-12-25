@@ -60,7 +60,7 @@ async def test_reload_on_options_update(
     ) as mock_reload:
         hass.config_entries.async_update_entry(
             loaded_entry,
-            options={"scan_interval": 15},
+            options={"scan_interval": 90},
         )
         await hass.async_block_till_done()
         mock_reload.assert_called_once_with(loaded_entry.entry_id)

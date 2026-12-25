@@ -1,0 +1,720 @@
+{
+ "source": "2.2.1, every entity of one zone (sub_zone_home) and one AWS station (108)",
+ "entities": [
+  {
+   "domain": "binary_sensor",
+   "unique_id": "sub_zone_home_precipitation_expected",
+   "entity_id": "binary_sensor.home_precipitation_expected"
+  },
+  {
+   "domain": "binary_sensor",
+   "unique_id": "sub_zone_home_warning",
+   "entity_id": "binary_sensor.home_weather_warning"
+  },
+  {
+   "domain": "binary_sensor",
+   "unique_id": "{entry_id}_activation_air_stagnation",
+   "entity_id": "binary_sensor.gisangceong_apihub_atmospheric_stagnation_api"
+  },
+  {
+   "domain": "binary_sensor",
+   "unique_id": "{entry_id}_activation_aws",
+   "entity_id": "binary_sensor.gisangceong_apihub_aws_observation_api"
+  },
+  {
+   "domain": "binary_sensor",
+   "unique_id": "{entry_id}_activation_cold_wave_risk",
+   "entity_id": "binary_sensor.gisangceong_apihub_cold_wave_impact_forecast_api"
+  },
+  {
+   "domain": "binary_sensor",
+   "unique_id": "{entry_id}_activation_dust_satellite",
+   "entity_id": "binary_sensor.gisangceong_apihub_dust_satellite_image_api"
+  },
+  {
+   "domain": "binary_sensor",
+   "unique_id": "{entry_id}_activation_earthquake",
+   "entity_id": "binary_sensor.gisangceong_apihub_earthquake_api"
+  },
+  {
+   "domain": "binary_sensor",
+   "unique_id": "{entry_id}_activation_hazard_info",
+   "entity_id": "binary_sensor.gisangceong_apihub_hazard_info_api"
+  },
+  {
+   "domain": "binary_sensor",
+   "unique_id": "{entry_id}_activation_heat_wave_risk",
+   "entity_id": "binary_sensor.gisangceong_apihub_heat_wave_impact_forecast_api"
+  },
+  {
+   "domain": "binary_sensor",
+   "unique_id": "{entry_id}_activation_land_forecast",
+   "entity_id": "binary_sensor.gisangceong_apihub_land_forecast_api"
+  },
+  {
+   "domain": "binary_sensor",
+   "unique_id": "{entry_id}_activation_marine_forecast",
+   "entity_id": "binary_sensor.gisangceong_apihub_marine_forecast_api"
+  },
+  {
+   "domain": "binary_sensor",
+   "unique_id": "{entry_id}_activation_oak_pollen",
+   "entity_id": "binary_sensor.gisangceong_apihub_oak_pollen_api"
+  },
+  {
+   "domain": "binary_sensor",
+   "unique_id": "{entry_id}_activation_pine_pollen",
+   "entity_id": "binary_sensor.gisangceong_apihub_pine_pollen_api"
+  },
+  {
+   "domain": "binary_sensor",
+   "unique_id": "{entry_id}_activation_pm10",
+   "entity_id": "binary_sensor.gisangceong_apihub_pm10_api"
+  },
+  {
+   "domain": "binary_sensor",
+   "unique_id": "{entry_id}_activation_pm10_hourly",
+   "entity_id": "binary_sensor.gisangceong_apihub_pm10_hourly_stats_api"
+  },
+  {
+   "domain": "binary_sensor",
+   "unique_id": "{entry_id}_activation_precipitation_forecast",
+   "entity_id": "binary_sensor.gisangceong_apihub_precipitation_forecast_image_api"
+  },
+  {
+   "domain": "binary_sensor",
+   "unique_id": "{entry_id}_activation_radar",
+   "entity_id": "binary_sensor.gisangceong_apihub_radar_composite_image_api"
+  },
+  {
+   "domain": "binary_sensor",
+   "unique_id": "{entry_id}_activation_radar_precipitation",
+   "entity_id": "binary_sensor.gisangceong_apihub_radar_precipitation_api"
+  },
+  {
+   "domain": "binary_sensor",
+   "unique_id": "{entry_id}_activation_satellite",
+   "entity_id": "binary_sensor.gisangceong_apihub_satellite_ir_api"
+  },
+  {
+   "domain": "binary_sensor",
+   "unique_id": "{entry_id}_activation_satellite_shortwave_ir",
+   "entity_id": "binary_sensor.gisangceong_apihub_satellite_shortwave_ir_api"
+  },
+  {
+   "domain": "binary_sensor",
+   "unique_id": "{entry_id}_activation_satellite_visible",
+   "entity_id": "binary_sensor.gisangceong_apihub_satellite_visible_api"
+  },
+  {
+   "domain": "binary_sensor",
+   "unique_id": "{entry_id}_activation_satellite_water_vapor",
+   "entity_id": "binary_sensor.gisangceong_apihub_satellite_water_vapor_api"
+  },
+  {
+   "domain": "binary_sensor",
+   "unique_id": "{entry_id}_activation_sfc_observation",
+   "entity_id": "binary_sensor.gisangceong_apihub_high_res_surface_observation_api"
+  },
+  {
+   "domain": "binary_sensor",
+   "unique_id": "{entry_id}_activation_snow_depth",
+   "entity_id": "binary_sensor.gisangceong_apihub_snow_depth_observation_api"
+  },
+  {
+   "domain": "binary_sensor",
+   "unique_id": "{entry_id}_activation_typhoon",
+   "entity_id": "binary_sensor.gisangceong_apihub_typhoon_api"
+  },
+  {
+   "domain": "binary_sensor",
+   "unique_id": "{entry_id}_activation_uv_index",
+   "entity_id": "binary_sensor.gisangceong_apihub_uv_index_api"
+  },
+  {
+   "domain": "binary_sensor",
+   "unique_id": "{entry_id}_activation_village_forecast",
+   "entity_id": "binary_sensor.gisangceong_apihub_village_forecast_api"
+  },
+  {
+   "domain": "binary_sensor",
+   "unique_id": "{entry_id}_activation_warning_now",
+   "entity_id": "binary_sensor.gisangceong_apihub_weather_warning_api"
+  },
+  {
+   "domain": "binary_sensor",
+   "unique_id": "{entry_id}_activation_weather_commentary",
+   "entity_id": "binary_sensor.gisangceong_apihub_weather_commentary_api"
+  },
+  {
+   "domain": "binary_sensor",
+   "unique_id": "{entry_id}_activation_weed_pollen",
+   "entity_id": "binary_sensor.gisangceong_apihub_weed_pollen_api"
+  },
+  {
+   "domain": "button",
+   "unique_id": "sub_zone_home_refresh",
+   "entity_id": "button.home_manual_refresh"
+  },
+  {
+   "domain": "image",
+   "unique_id": "sub_zone_home_dust_satellite_image",
+   "entity_id": "image.home_dust_satellite_image"
+  },
+  {
+   "domain": "image",
+   "unique_id": "sub_zone_home_precipitation_forecast_image",
+   "entity_id": "image.home_precipitation_forecast_image"
+  },
+  {
+   "domain": "image",
+   "unique_id": "sub_zone_home_radar_image",
+   "entity_id": "image.home_radar_composite_image"
+  },
+  {
+   "domain": "image",
+   "unique_id": "sub_zone_home_satellite_image",
+   "entity_id": "image.home_satellite_image"
+  },
+  {
+   "domain": "image",
+   "unique_id": "sub_zone_home_satellite_shortwave_ir_image",
+   "entity_id": "image.home_satellite_shortwave_ir_image"
+  },
+  {
+   "domain": "image",
+   "unique_id": "sub_zone_home_satellite_visible_image",
+   "entity_id": "image.home_satellite_visible_image"
+  },
+  {
+   "domain": "image",
+   "unique_id": "sub_zone_home_satellite_water_vapor_image",
+   "entity_id": "image.home_satellite_water_vapor_image"
+  },
+  {
+   "domain": "sensor",
+   "unique_id": "sub_zone_home_air_stagnation_grade",
+   "entity_id": "sensor.home_atmospheric_stagnation_grade"
+  },
+  {
+   "domain": "sensor",
+   "unique_id": "sub_zone_home_air_stagnation_index",
+   "entity_id": "sensor.home_atmospheric_stagnation_index"
+  },
+  {
+   "domain": "sensor",
+   "unique_id": "sub_zone_home_apparent_temperature",
+   "entity_id": "sensor.home_apparent_temperature"
+  },
+  {
+   "domain": "sensor",
+   "unique_id": "sub_zone_home_apparent_temperature_observed",
+   "entity_id": "sensor.home_observed_apparent_temperature"
+  },
+  {
+   "domain": "sensor",
+   "unique_id": "sub_zone_home_car_wash_grade",
+   "entity_id": "sensor.home_car_wash_index_grade"
+  },
+  {
+   "domain": "sensor",
+   "unique_id": "sub_zone_home_car_wash_index",
+   "entity_id": "sensor.home_car_wash_index"
+  },
+  {
+   "domain": "sensor",
+   "unique_id": "sub_zone_home_cold_wave_risk",
+   "entity_id": "sensor.home_cold_wave_impact_risk"
+  },
+  {
+   "domain": "sensor",
+   "unique_id": "sub_zone_home_current_data_source",
+   "entity_id": "sensor.home_current_data_source"
+  },
+  {
+   "domain": "sensor",
+   "unique_id": "sub_zone_home_dew_point",
+   "entity_id": "sensor.home_dew_point"
+  },
+  {
+   "domain": "sensor",
+   "unique_id": "sub_zone_home_discomfort_grade",
+   "entity_id": "sensor.home_discomfort_index_grade"
+  },
+  {
+   "domain": "sensor",
+   "unique_id": "sub_zone_home_discomfort_index",
+   "entity_id": "sensor.home_discomfort_index"
+  },
+  {
+   "domain": "sensor",
+   "unique_id": "sub_zone_home_food_poisoning_grade",
+   "entity_id": "sensor.home_food_poisoning_index_grade"
+  },
+  {
+   "domain": "sensor",
+   "unique_id": "sub_zone_home_food_poisoning_index",
+   "entity_id": "sensor.home_food_poisoning_index"
+  },
+  {
+   "domain": "sensor",
+   "unique_id": "sub_zone_home_freeze_risk_grade",
+   "entity_id": "sensor.home_freeze_risk_index_grade"
+  },
+  {
+   "domain": "sensor",
+   "unique_id": "sub_zone_home_freeze_risk_index",
+   "entity_id": "sensor.home_freeze_risk_index"
+  },
+  {
+   "domain": "sensor",
+   "unique_id": "sub_zone_home_hazard_info",
+   "entity_id": "sensor.home_hazard_info"
+  },
+  {
+   "domain": "sensor",
+   "unique_id": "sub_zone_home_hazard_info_section_1",
+   "entity_id": "sensor.home_hazard_info_section_1"
+  },
+  {
+   "domain": "sensor",
+   "unique_id": "sub_zone_home_hazard_info_section_2",
+   "entity_id": "sensor.home_hazard_info_section_2"
+  },
+  {
+   "domain": "sensor",
+   "unique_id": "sub_zone_home_hazard_info_section_3",
+   "entity_id": "sensor.home_hazard_info_section_3"
+  },
+  {
+   "domain": "sensor",
+   "unique_id": "sub_zone_home_heat_wave_risk",
+   "entity_id": "sensor.home_heat_wave_impact_risk"
+  },
+  {
+   "domain": "sensor",
+   "unique_id": "sub_zone_home_humidity",
+   "entity_id": "sensor.home_humidity"
+  },
+  {
+   "domain": "sensor",
+   "unique_id": "sub_zone_home_land_forecast_summary",
+   "entity_id": "sensor.home_land_forecast_summary"
+  },
+  {
+   "domain": "sensor",
+   "unique_id": "sub_zone_home_laundry_grade",
+   "entity_id": "sensor.home_laundry_drying_index_grade"
+  },
+  {
+   "domain": "sensor",
+   "unique_id": "sub_zone_home_laundry_index",
+   "entity_id": "sensor.home_laundry_drying_index"
+  },
+  {
+   "domain": "sensor",
+   "unique_id": "sub_zone_home_marine_forecast_summary",
+   "entity_id": "sensor.home_marine_forecast_summary"
+  },
+  {
+   "domain": "sensor",
+   "unique_id": "sub_zone_home_oak_pollen_risk",
+   "entity_id": "sensor.home_oak_pollen_risk_index"
+  },
+  {
+   "domain": "sensor",
+   "unique_id": "sub_zone_home_oak_pollen_risk_grade",
+   "entity_id": "sensor.home_oak_pollen_risk_grade"
+  },
+  {
+   "domain": "sensor",
+   "unique_id": "sub_zone_home_one_line_summary",
+   "entity_id": "sensor.home_one_line_weather_summary"
+  },
+  {
+   "domain": "sensor",
+   "unique_id": "sub_zone_home_pine_pollen_risk",
+   "entity_id": "sensor.home_pine_pollen_risk_index"
+  },
+  {
+   "domain": "sensor",
+   "unique_id": "sub_zone_home_pine_pollen_risk_grade",
+   "entity_id": "sensor.home_pine_pollen_risk_grade"
+  },
+  {
+   "domain": "sensor",
+   "unique_id": "sub_zone_home_pm10",
+   "entity_id": "sensor.home_pm10_fine_dust"
+  },
+  {
+   "domain": "sensor",
+   "unique_id": "sub_zone_home_pm10_grade",
+   "entity_id": "sensor.home_pm10_grade"
+  },
+  {
+   "domain": "sensor",
+   "unique_id": "sub_zone_home_pm10_hourly_avg",
+   "entity_id": "sensor.home_pm10_hourly_average"
+  },
+  {
+   "domain": "sensor",
+   "unique_id": "sub_zone_home_precipitation",
+   "entity_id": "sensor.home_precipitation_1h"
+  },
+  {
+   "domain": "sensor",
+   "unique_id": "sub_zone_home_precipitation_expected_time",
+   "entity_id": "sensor.home_expected_precipitation_time"
+  },
+  {
+   "domain": "sensor",
+   "unique_id": "sub_zone_home_precipitation_probability",
+   "entity_id": "sensor.home_precipitation_probability"
+  },
+  {
+   "domain": "sensor",
+   "unique_id": "sub_zone_home_radar_precipitation",
+   "entity_id": "sensor.home_radar_precipitation_intensity"
+  },
+  {
+   "domain": "sensor",
+   "unique_id": "sub_zone_home_radar_precipitation_grade",
+   "entity_id": "sensor.home_radar_precipitation_grade"
+  },
+  {
+   "domain": "sensor",
+   "unique_id": "sub_zone_home_rain_snow_expected",
+   "entity_id": "sensor.home_rain_snow_forecast_search"
+  },
+  {
+   "domain": "sensor",
+   "unique_id": "sub_zone_home_recent_earthquake",
+   "entity_id": "sensor.home_recent_earthquake"
+  },
+  {
+   "domain": "sensor",
+   "unique_id": "sub_zone_home_snow_depth_observed",
+   "entity_id": "sensor.home_observed_snow_depth"
+  },
+  {
+   "domain": "sensor",
+   "unique_id": "sub_zone_home_snowfall",
+   "entity_id": "sensor.home_expected_snowfall_1h"
+  },
+  {
+   "domain": "sensor",
+   "unique_id": "sub_zone_home_temperature",
+   "entity_id": "sensor.home_temperature"
+  },
+  {
+   "domain": "sensor",
+   "unique_id": "sub_zone_home_today_temp_high",
+   "entity_id": "sensor.home_today_high_temperature"
+  },
+  {
+   "domain": "sensor",
+   "unique_id": "sub_zone_home_today_temp_low",
+   "entity_id": "sensor.home_today_low_temperature"
+  },
+  {
+   "domain": "sensor",
+   "unique_id": "sub_zone_home_typhoon_number",
+   "entity_id": "sensor.home_typhoon_number"
+  },
+  {
+   "domain": "sensor",
+   "unique_id": "sub_zone_home_uv_index",
+   "entity_id": "sensor.home_uv_index"
+  },
+  {
+   "domain": "sensor",
+   "unique_id": "sub_zone_home_uv_index_grade",
+   "entity_id": "sensor.home_uv_index_grade"
+  },
+  {
+   "domain": "sensor",
+   "unique_id": "sub_zone_home_weather_commentary",
+   "entity_id": "sensor.home_weather_commentary"
+  },
+  {
+   "domain": "sensor",
+   "unique_id": "sub_zone_home_weather_commentary_section_1",
+   "entity_id": "sensor.home_weather_commentary_section_1"
+  },
+  {
+   "domain": "sensor",
+   "unique_id": "sub_zone_home_weather_commentary_section_2",
+   "entity_id": "sensor.home_weather_commentary_section_2"
+  },
+  {
+   "domain": "sensor",
+   "unique_id": "sub_zone_home_weather_commentary_section_3",
+   "entity_id": "sensor.home_weather_commentary_section_3"
+  },
+  {
+   "domain": "sensor",
+   "unique_id": "sub_zone_home_weather_commentary_section_4",
+   "entity_id": "sensor.home_weather_commentary_section_4"
+  },
+  {
+   "domain": "sensor",
+   "unique_id": "sub_zone_home_weather_commentary_section_5",
+   "entity_id": "sensor.home_weather_commentary_section_5"
+  },
+  {
+   "domain": "sensor",
+   "unique_id": "sub_zone_home_weather_commentary_section_6",
+   "entity_id": "sensor.home_weather_commentary_section_6"
+  },
+  {
+   "domain": "sensor",
+   "unique_id": "sub_zone_home_weather_commentary_section_7",
+   "entity_id": "sensor.home_weather_commentary_section_7"
+  },
+  {
+   "domain": "sensor",
+   "unique_id": "sub_zone_home_weather_commentary_section_8",
+   "entity_id": "sensor.home_weather_commentary_section_8"
+  },
+  {
+   "domain": "sensor",
+   "unique_id": "sub_zone_home_weed_pollen_risk",
+   "entity_id": "sensor.home_weed_pollen_risk_index"
+  },
+  {
+   "domain": "sensor",
+   "unique_id": "sub_zone_home_weed_pollen_risk_grade",
+   "entity_id": "sensor.home_weed_pollen_risk_grade"
+  },
+  {
+   "domain": "sensor",
+   "unique_id": "sub_zone_home_wind_speed",
+   "entity_id": "sensor.home_wind_speed"
+  },
+  {
+   "domain": "sensor",
+   "unique_id": "{entry_id}_aws_108_dew_point",
+   "entity_id": "sensor.aws_108_dew_point"
+  },
+  {
+   "domain": "sensor",
+   "unique_id": "{entry_id}_aws_108_gust_direction",
+   "entity_id": "sensor.aws_108_gust_direction"
+  },
+  {
+   "domain": "sensor",
+   "unique_id": "{entry_id}_aws_108_gust_speed",
+   "entity_id": "sensor.aws_108_gust_speed"
+  },
+  {
+   "domain": "sensor",
+   "unique_id": "{entry_id}_aws_108_humidity",
+   "entity_id": "sensor.aws_108_humidity"
+  },
+  {
+   "domain": "sensor",
+   "unique_id": "{entry_id}_aws_108_observation_time",
+   "entity_id": "sensor.aws_108_observation_time"
+  },
+  {
+   "domain": "sensor",
+   "unique_id": "{entry_id}_aws_108_pressure",
+   "entity_id": "sensor.aws_108_station_pressure"
+  },
+  {
+   "domain": "sensor",
+   "unique_id": "{entry_id}_aws_108_rain_12h",
+   "entity_id": "sensor.aws_108_rain_12_h"
+  },
+  {
+   "domain": "sensor",
+   "unique_id": "{entry_id}_aws_108_rain_15m",
+   "entity_id": "sensor.aws_108_rain_15_min"
+  },
+  {
+   "domain": "sensor",
+   "unique_id": "{entry_id}_aws_108_rain_60m",
+   "entity_id": "sensor.aws_108_rain_60_min"
+  },
+  {
+   "domain": "sensor",
+   "unique_id": "{entry_id}_aws_108_rain_today",
+   "entity_id": "sensor.aws_108_rain_today"
+  },
+  {
+   "domain": "sensor",
+   "unique_id": "{entry_id}_aws_108_sea_level_pressure",
+   "entity_id": "sensor.aws_108_sea_level_pressure"
+  },
+  {
+   "domain": "sensor",
+   "unique_id": "{entry_id}_aws_108_temperature",
+   "entity_id": "sensor.aws_108_temperature"
+  },
+  {
+   "domain": "sensor",
+   "unique_id": "{entry_id}_aws_108_wind_direction_10m",
+   "entity_id": "sensor.aws_108_wind_direction_10_min"
+  },
+  {
+   "domain": "sensor",
+   "unique_id": "{entry_id}_aws_108_wind_direction_1m",
+   "entity_id": "sensor.aws_108_wind_direction_1_min"
+  },
+  {
+   "domain": "sensor",
+   "unique_id": "{entry_id}_aws_108_wind_speed_10m",
+   "entity_id": "sensor.aws_108_wind_speed_10_min"
+  },
+  {
+   "domain": "sensor",
+   "unique_id": "{entry_id}_aws_108_wind_speed_1m",
+   "entity_id": "sensor.aws_108_wind_speed_1_min"
+  },
+  {
+   "domain": "sensor",
+   "unique_id": "{entry_id}_error_count_air_stagnation",
+   "entity_id": "sensor.gisangceong_apihub_atmospheric_stagnation_api_error_count"
+  },
+  {
+   "domain": "sensor",
+   "unique_id": "{entry_id}_error_count_aws",
+   "entity_id": "sensor.gisangceong_apihub_aws_observation_api_error_count"
+  },
+  {
+   "domain": "sensor",
+   "unique_id": "{entry_id}_error_count_cold_wave_risk",
+   "entity_id": "sensor.gisangceong_apihub_cold_wave_impact_forecast_api_error_count"
+  },
+  {
+   "domain": "sensor",
+   "unique_id": "{entry_id}_error_count_dust_satellite",
+   "entity_id": "sensor.gisangceong_apihub_dust_satellite_image_api_error_count"
+  },
+  {
+   "domain": "sensor",
+   "unique_id": "{entry_id}_error_count_earthquake",
+   "entity_id": "sensor.gisangceong_apihub_earthquake_api_error_count"
+  },
+  {
+   "domain": "sensor",
+   "unique_id": "{entry_id}_error_count_hazard_info",
+   "entity_id": "sensor.gisangceong_apihub_hazard_info_api_error_count"
+  },
+  {
+   "domain": "sensor",
+   "unique_id": "{entry_id}_error_count_heat_wave_risk",
+   "entity_id": "sensor.gisangceong_apihub_heat_wave_impact_forecast_api_error_count"
+  },
+  {
+   "domain": "sensor",
+   "unique_id": "{entry_id}_error_count_land_forecast",
+   "entity_id": "sensor.gisangceong_apihub_land_forecast_api_error_count"
+  },
+  {
+   "domain": "sensor",
+   "unique_id": "{entry_id}_error_count_marine_forecast",
+   "entity_id": "sensor.gisangceong_apihub_marine_forecast_api_error_count"
+  },
+  {
+   "domain": "sensor",
+   "unique_id": "{entry_id}_error_count_oak_pollen",
+   "entity_id": "sensor.gisangceong_apihub_oak_pollen_api_error_count"
+  },
+  {
+   "domain": "sensor",
+   "unique_id": "{entry_id}_error_count_pine_pollen",
+   "entity_id": "sensor.gisangceong_apihub_pine_pollen_api_error_count"
+  },
+  {
+   "domain": "sensor",
+   "unique_id": "{entry_id}_error_count_pm10",
+   "entity_id": "sensor.gisangceong_apihub_pm10_api_error_count"
+  },
+  {
+   "domain": "sensor",
+   "unique_id": "{entry_id}_error_count_pm10_hourly",
+   "entity_id": "sensor.gisangceong_apihub_pm10_hourly_stats_api_error_count"
+  },
+  {
+   "domain": "sensor",
+   "unique_id": "{entry_id}_error_count_precipitation_forecast",
+   "entity_id": "sensor.gisangceong_apihub_precipitation_forecast_image_api_error_count"
+  },
+  {
+   "domain": "sensor",
+   "unique_id": "{entry_id}_error_count_radar",
+   "entity_id": "sensor.gisangceong_apihub_radar_composite_image_api_error_count"
+  },
+  {
+   "domain": "sensor",
+   "unique_id": "{entry_id}_error_count_radar_precipitation",
+   "entity_id": "sensor.gisangceong_apihub_radar_precipitation_api_error_count"
+  },
+  {
+   "domain": "sensor",
+   "unique_id": "{entry_id}_error_count_satellite",
+   "entity_id": "sensor.gisangceong_apihub_satellite_ir_api_error_count"
+  },
+  {
+   "domain": "sensor",
+   "unique_id": "{entry_id}_error_count_satellite_shortwave_ir",
+   "entity_id": "sensor.gisangceong_apihub_satellite_shortwave_ir_api_error_count"
+  },
+  {
+   "domain": "sensor",
+   "unique_id": "{entry_id}_error_count_satellite_visible",
+   "entity_id": "sensor.gisangceong_apihub_satellite_visible_api_error_count"
+  },
+  {
+   "domain": "sensor",
+   "unique_id": "{entry_id}_error_count_satellite_water_vapor",
+   "entity_id": "sensor.gisangceong_apihub_satellite_water_vapor_api_error_count"
+  },
+  {
+   "domain": "sensor",
+   "unique_id": "{entry_id}_error_count_sfc_observation",
+   "entity_id": "sensor.gisangceong_apihub_high_res_surface_observation_api_error_count"
+  },
+  {
+   "domain": "sensor",
+   "unique_id": "{entry_id}_error_count_snow_depth",
+   "entity_id": "sensor.gisangceong_apihub_snow_depth_observation_api_error_count"
+  },
+  {
+   "domain": "sensor",
+   "unique_id": "{entry_id}_error_count_typhoon",
+   "entity_id": "sensor.gisangceong_apihub_typhoon_api_error_count"
+  },
+  {
+   "domain": "sensor",
+   "unique_id": "{entry_id}_error_count_uv_index",
+   "entity_id": "sensor.gisangceong_apihub_uv_index_api_error_count"
+  },
+  {
+   "domain": "sensor",
+   "unique_id": "{entry_id}_error_count_village_forecast",
+   "entity_id": "sensor.gisangceong_apihub_village_forecast_api_error_count"
+  },
+  {
+   "domain": "sensor",
+   "unique_id": "{entry_id}_error_count_warning_now",
+   "entity_id": "sensor.gisangceong_apihub_weather_warning_api_error_count"
+  },
+  {
+   "domain": "sensor",
+   "unique_id": "{entry_id}_error_count_weather_commentary",
+   "entity_id": "sensor.gisangceong_apihub_weather_commentary_api_error_count"
+  },
+  {
+   "domain": "sensor",
+   "unique_id": "{entry_id}_error_count_weed_pollen",
+   "entity_id": "sensor.gisangceong_apihub_weed_pollen_api_error_count"
+  },
+  {
+   "domain": "weather",
+   "unique_id": "sub_zone_home_weather",
+   "entity_id": "weather.home"
+  }
+ ]
+}

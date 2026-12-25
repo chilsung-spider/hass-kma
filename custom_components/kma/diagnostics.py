@@ -18,6 +18,7 @@ from .coordinator import (
     KmaImageCoordinator,
 )
 from .helpers import redact_auth_key
+from .schedule import enabled_services, scan_interval
 
 REDACT_KEYS = ("auth_key", "authKey")
 
@@ -207,9 +208,11 @@ async def async_get_config_entry_diagnostics(
         {
             "entry": {
                 "entry_id": entry.entry_id,
-                "scan_interval_minutes": entry.options.get("scan_interval", 10),
+                "scan_interval_minutes": scan_interval(entry.options),
+                "enabled_services": enabled_services(entry.options),
                 "zone_count": len(zones),
             },
+            "requests": store["guard"].as_diagnostics() if "guard" in store else None,
             "zones": zones,
             "aws": aws,
             "images": _image_diagnostics(image_coordinator)

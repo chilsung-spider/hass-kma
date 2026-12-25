@@ -49,22 +49,22 @@ To utilize all integration features, create an account on the [KMA APIhub Websit
 
 | Device | Entity ID (e.g. Home Zone) | Name | Underlying API | Example State | Interval |
 | --- | --- | --- | --- | --- | --- |
-| Weather | `weather.home` | Weather | Village Forecast (`getVilageFcst`) | `sunny` (HA condition) | 10 min |
-| Zone | `sensor.home_temperature` | Temperature | Village Forecast | `22.5` °C | 10 min |
-| Zone | `sensor.home_humidity` | Humidity | Village Forecast | `65` % | 10 min |
-| Zone | `sensor.home_wind_speed` | Wind Speed | Village Forecast | `3.2` m/s | 10 min |
-| Zone | `sensor.home_pop` | Precipitation Probability | Village Forecast | `30` % | 10 min |
-| Zone | `sensor.home_precipitation` | 1h Precipitation | Village Forecast | `0.0` / `5.0` mm | 10 min |
-| Zone | `sensor.home_snowfall` | 1h Snowfall | Village Forecast (SNO) | `0.0` / `2.0` cm | 10 min |
-| Zone | `sensor.home_apparent_temperature` | Apparent Temperature | Steadman formula | `21.8` °C | 10 min |
-| Zone | `sensor.home_dew_point` | Dew Point | Magnus-Tetens formula | `15.2` °C | 10 min |
-| Zone | `sensor.home_discomfort_index` | Discomfort Index | Temp & Humidity | `72.3` | 10 min |
-| Zone | `sensor.home_pm10` | PM10 (Fine Dust) | PM10 Observation | `28` µg/m³ | 10 min |
-| Zone | `sensor.home_uv_index` | UV Index | `LivingWthrIdxServiceV3` | `6` | 10 min |
-| Zone | `binary_sensor.home_warning` | Weather Warning | Special Weather Report | `off` / `on` | 10 min |
-| Zone | `button.home_refresh` | Manual Refresh | Home Assistant action | Press to refresh | Manual |
-| Hub | `image.kma_radar_image` | Radar Composite Image | `typ04/rdr_cmp_file.php` | State=Timestamp, Output=PNG | 10 min |
-| Hub | `image.kma_satellite_image` | Satellite Infrared Image | `typ03/nph-gk2a_img` | State=Timestamp, Output=PNG | 10 min |
+| Weather | `weather.home` | Weather | Village Forecast (`getVilageFcst`) | `sunny` (HA condition) | 1 hour |
+| Zone | `sensor.home_temperature` | Temperature | Village Forecast | `22.5` °C | 1 hour |
+| Zone | `sensor.home_humidity` | Humidity | Village Forecast | `65` % | 1 hour |
+| Zone | `sensor.home_wind_speed` | Wind Speed | Village Forecast | `3.2` m/s | 1 hour |
+| Zone | `sensor.home_pop` | Precipitation Probability | Village Forecast | `30` % | 3 hours |
+| Zone | `sensor.home_precipitation` | 1h Precipitation | Village Forecast | `0.0` / `5.0` mm | 1 hour |
+| Zone | `sensor.home_snowfall` | 1h Snowfall | Village Forecast (SNO) | `0.0` / `2.0` cm | 3 hours |
+| Zone | `sensor.home_apparent_temperature` | Apparent Temperature | Steadman formula | `21.8` °C | 1 hour |
+| Zone | `sensor.home_dew_point` | Dew Point | Magnus-Tetens formula | `15.2` °C | 1 hour |
+| Zone | `sensor.home_discomfort_index` | Discomfort Index | Temp & Humidity | `72.3` | 1 hour |
+| Zone | `sensor.home_pm10` | PM10 (Fine Dust) | PM10 Observation | `28` µg/m³ | 3 hours |
+| Zone | `sensor.home_uv_index` | UV Index | `LivingWthrIdxServiceV3` | `6` | 3 hours |
+| Zone | `binary_sensor.home_weather_warning` | Weather Warning | Special Weather Report | `off` / `on` | 1 hour |
+| Zone | `button.home_manual_refresh` | Manual Refresh | Home Assistant action | Press to refresh | Manual |
+| Hub | `image.kma_radar_image` | Radar Composite Image | `typ04/rdr_cmp_file.php` | State=Timestamp, Output=PNG | 3 hours |
+| Hub | `image.kma_satellite_image` | Satellite Infrared Image | `typ03/nph-gk2a_img` | State=Timestamp, Output=PNG | 3 hours |
 | AWS | `sensor.aws_108_temperature` | Temperature (1-min) | Station 1-min data | `23.1` °C | 5 min (301s) |
 | AWS | `sensor.aws_108_humidity` | Humidity (1-min) | Station 1-min data | `71.0` % | 5 min (301s) |
 
@@ -74,4 +74,8 @@ To utilize all integration features, create an account on the [KMA APIhub Websit
 
 Configure via **Settings → Devices & Services → KMA APIhub → Configure**:
 
-- **Scan Interval**: Default 10 minutes (configurable between 5 and 180 minutes). AWS station observations use a fixed 5-minute (301s) throttle.
+- **Services**: The APIhub services to call. The default is current conditions, 6-hour forecast, Village Forecast, Land forecast and Weather warnings. Services that are off are never called, and their entities are not created.
+- **Minimum interval**: 60 minutes by default, from 60 to 720. It slows down every service that would run more often, images and hub services included.
+- **Daily call limit**: 300 by default, from 50 to 5,000. The last 50 calls of a day are kept for current conditions.
+
+With the defaults, one zone makes about 84 calls on a normal day. An AWS station always updates every 5 minutes (301s) and adds about 290 calls per day, so raise the daily call limit before you add one. The [README](../README.md#services-call-limits-and-defaults) lists the interval of each service and explains what happens when KMA cannot be reached.

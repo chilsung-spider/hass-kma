@@ -51,5 +51,6 @@ Tests are organized under `tests/components/kma/` following Home Assistant Core 
 - `test_image.py`: Radar and satellite image entities and stream fetching.
 - `test_coordinator.py`: Data update coordinator lifecycles and fallback handling.
 - `test_diagnostics.py`: Diagnostics redaction and dump format.
+- `test_traffic.py`: Requests sent over simulated days: schedule, daily limit, outages, refused services, restarts and upgrades. `kma_server.py` replaces the HTTP session, so every request is counted.
 - `test_manifest.py`: `manifest.json` schema validation.
 - `test_translations.py`: Localization key parity between `strings.json` and translations.

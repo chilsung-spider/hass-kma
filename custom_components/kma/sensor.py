@@ -44,11 +44,14 @@ from .const import (
 from .coordinator import (
     CurrentWeather,
     KmaAwsCoordinator,
+    KmaAwsStatusCoordinator,
     KmaForecastCoordinator,
     KmaHubCoordinator,
     KmaImageCoordinator,
 )
+from .guard import CONNECTION_STATES, RequestGuard
 from .helpers import (
+    KST,
     aws_station_title,
     get_air_stagnation_grade,
     get_car_wash_grade,
@@ -63,6 +66,7 @@ from .helpers import (
     get_pollen_risk_grade,
     get_radar_precipitation_grade,
     get_uv_index_grade,
+    now_kst,
     parse_pcp,
 )
 from .weather import get_ha_condition
@@ -701,6 +705,68 @@ def _resolve_bulletin_section_key(key: str) -> tuple[str, int, int] | None:
     return None
 
 
+# 센서가 값을 얻는 서비스. 하나라도 켜져 있으면 센서를 만든다.
+_CURRENT_SERVICES = frozenset({"ncst", "village_forecast"})
+_CURRENT_KEYS = frozenset(
+    {
+        "temperature",
+        "humidity",
+        "wind_speed",
+        "precipitation",
+        "apparent_temperature",
+        "dew_point",
+        "discomfort_index",
+        "discomfort_grade",
+        "laundry_index",
+        "laundry_grade",
+        "food_poisoning_index",
+        "food_poisoning_grade",
+        "one_line_summary",
+    }
+)
+# 실황에 없어 현재 시각의 단기예보에서만 가져오는 값.
+_CURRENT_FORECAST_KEYS = frozenset({"precipitation_probability", "snowfall"})
+# 앞으로의 단기예보로 계산하는 값. 예보가 없을 때 "비 없음"으로 보이면 안 된다.
+_UPCOMING_FORECAST_KEYS = frozenset(
+    {
+        "rain_snow_expected",
+        "car_wash_index",
+        "car_wash_grade",
+        "freeze_risk_index",
+        "freeze_risk_grade",
+    }
+)
+_SENSOR_SERVICES: dict[str, frozenset[str]] = {
+    **dict.fromkeys(_CURRENT_KEYS, _CURRENT_SERVICES),
+    **dict.fromkeys(("today_temp_low", "today_temp_high"), _CURRENT_SERVICES),
+    **dict.fromkeys(
+        _CURRENT_FORECAST_KEYS | _UPCOMING_FORECAST_KEYS,
+        frozenset({"village_forecast"}),
+    ),
+    "precipitation_expected_time": frozenset({"ultra", "village_forecast"}),
+    "land_forecast_summary": frozenset({"land_forecast"}),
+    "marine_forecast_summary": frozenset({"marine_forecast"}),
+    "pm10_grade": frozenset({"pm10"}),
+    "uv_index_grade": frozenset({"uv_index"}),
+    "air_stagnation_index": frozenset({"air_stagnation"}),
+    "air_stagnation_grade": frozenset({"air_stagnation"}),
+    "radar_precipitation_grade": frozenset({"radar_precipitation"}),
+    "apparent_temperature_observed": frozenset({"sfc_observation"}),
+    "snow_depth_observed": frozenset({"snow_depth"}),
+    "pm10_hourly_avg": frozenset({"pm10_hourly"}),
+}
+
+
+def sensor_services(key: str) -> frozenset[str]:
+    """센서 key가 값을 얻는 서비스 목록."""
+    if key in _SENSOR_SERVICES:
+        return _SENSOR_SERVICES[key]
+    if (section := _resolve_bulletin_section_key(key)) is not None:
+        return frozenset({section[0]})
+    # 나머지는 key가 서비스 이름이거나, 꽃가루처럼 서비스 이름에 접미어가 붙는다.
+    return frozenset({key.removesuffix("_grade").replace("_pollen_risk", "_pollen")})
+
+
 async def async_setup_entry(
     hass: HomeAssistant,
     entry: ConfigEntry,
@@ -722,25 +788,31 @@ async def async_setup_entry(
             via_device_id=store["hub_device_id"],
         )
         zone_entities: list[SensorEntity] = [
-            *[KmaSensor(coordinator, subentry, desc) for desc in SENSOR_DESCRIPTIONS],
-            KmaCurrentDataSourceSensor(coordinator, subentry),
+            KmaSensor(coordinator, subentry, desc)
+            for desc in SENSOR_DESCRIPTIONS
+            if not sensor_services(desc.key).isdisjoint(coordinator.services)
         ]
+        if not _CURRENT_SERVICES.isdisjoint(coordinator.services):
+            zone_entities.append(KmaCurrentDataSourceSensor(coordinator, subentry))
         # 지진/태풍은 Zone과 무관한 허브 데이터라 실제 페칭은 hub_coordinator
         # 하나뿐이지만, 이미지 엔티티와 같은 이유로 각 Zone 디바이스에 복제 배치한다
         # (허브 디바이스에는 진단성 엔티티만 남긴다).
-        if hub_coordinator is not None:
-            zone_entities += [
+        if hub_coordinator is not None and "earthquake" in hub_coordinator.services:
+            zone_entities.append(
                 KmaEarthquakeSensor(
                     hub_coordinator,
                     unique_id=f"{subentry_id}_recent_earthquake",
                     device_info=zone_device,
-                ),
+                )
+            )
+        if hub_coordinator is not None and "typhoon" in hub_coordinator.services:
+            zone_entities.append(
                 KmaTyphoonSensor(
                     hub_coordinator,
                     unique_id=f"{subentry_id}_typhoon_number",
                     device_info=zone_device,
-                ),
-            ]
+                )
+            )
         async_add_entities(zone_entities, config_subentry_id=subentry_id)
 
     # AWS(관측소 1분 자료) 센서 — `aws_station` 서브엔트리 하나가 관측소 하나를
@@ -769,32 +841,39 @@ async def async_setup_entry(
     # API는 각각 공유 image_coordinator/hub_coordinator에 연결한다. 새 API를
     # 추가할 때는 const.py의 API_STATUS_ZONE_KEYS/API_STATUS_IMAGE_KEYS/
     # API_STATUS_HUB_KEYS에 key만 추가하면 여기서 자동으로 에러 카운트 센서가 생성된다.
-    entities: list[KmaApiErrorCountSensor] = []
+    guard: RequestGuard = store["guard"]
+    entities: list[SensorEntity] = [
+        KmaCallsTodaySensor(guard, entry, store),
+        KmaConnectionStatusSensor(guard, entry, store),
+        KmaLastSuccessSensor(guard, entry, store),
+    ]
     if coordinators:
         rep_coordinator = next(iter(coordinators.values()))
         entities += [
             KmaApiErrorCountSensor(rep_coordinator, entry, key)
             for key in API_STATUS_ZONE_KEYS
+            if key in rep_coordinator.services
         ]
     image_coordinator: KmaImageCoordinator | None = store.get("image_coordinator")
     if image_coordinator is not None:
         entities += [
             KmaApiErrorCountSensor(image_coordinator, entry, key)
             for key in API_STATUS_IMAGE_KEYS
+            if key in image_coordinator.services
         ]
     if hub_coordinator is not None:
         entities += [
             KmaApiErrorCountSensor(hub_coordinator, entry, key)
             for key in API_STATUS_HUB_KEYS
+            if key in hub_coordinator.services
         ]
     # AWS 관측소가 하나 이상 설정된 경우에만 허브에 AWS 에러 카운트 센서를 만든다.
-    if hub_coordinator is not None and store.get("aws_coordinators"):
+    if store.get("aws_coordinators"):
         entities += [
-            KmaApiErrorCountSensor(hub_coordinator, entry, key)
+            KmaApiErrorCountSensor(store["aws_status_coordinator"], entry, key)
             for key in API_STATUS_AWS_KEYS
         ]
-    if entities:
-        async_add_entities(entities)
+    async_add_entities(entities)
 
 
 class KmaSensor(CoordinatorEntity[KmaForecastCoordinator], RestoreEntity, SensorEntity):
@@ -840,8 +919,8 @@ class KmaSensor(CoordinatorEntity[KmaForecastCoordinator], RestoreEntity, Sensor
         last_state = await self.async_get_last_state()
         if last_state is None or last_state.state in (None, "unknown", "unavailable"):
             return
-        last_date = dt_util.as_local(last_state.last_changed).strftime("%Y%m%d")
-        today_str = datetime.datetime.now().strftime("%Y%m%d")  # noqa: DTZ005
+        last_date = last_state.last_changed.astimezone(KST).strftime("%Y%m%d")
+        today_str = now_kst().strftime("%Y%m%d")
         if last_date != today_str:
             return
         try:
@@ -853,6 +932,20 @@ class KmaSensor(CoordinatorEntity[KmaForecastCoordinator], RestoreEntity, Sensor
             self._today_low = value
         else:
             self._today_high = value
+
+    @property
+    def available(self) -> bool:
+        """현재값을 쓸 수 없으면 오래된 값을 보여주지 않고 unavailable로 둔다."""
+        if not super().available:
+            return False
+        key = self.entity_description.key
+        if key in _CURRENT_KEYS:
+            return self.coordinator.get_current().source != "none"
+        if key in _CURRENT_FORECAST_KEYS:
+            return self.coordinator.current_village is not None
+        if key in _UPCOMING_FORECAST_KEYS:
+            return self.coordinator.has_upcoming_village
+        return True
 
     def _get_today_temp_extremes(
         self,
@@ -892,30 +985,6 @@ class KmaSensor(CoordinatorEntity[KmaForecastCoordinator], RestoreEntity, Sensor
             )
 
         return self._today_low, self._today_high
-
-    def _get_current_forecast(self) -> VillageForecast | None:
-        """현재 시각에 가장 인접한 동네예보 레코드를 반환."""
-        village: list[VillageForecast] = self.coordinator.data.get("village", [])
-        if not village:
-            return None
-
-        now = datetime.datetime.now()  # noqa: DTZ005
-        closest = None
-        min_diff = None
-
-        for f in village:
-            try:
-                f_dt = datetime.datetime.strptime(
-                    f"{f.fcst_date}{f.fcst_time}", "%Y%m%d%H%M"
-                )  # noqa: DTZ007
-                diff = abs((f_dt - now).total_seconds())
-                if min_diff is None or diff < min_diff:
-                    min_diff = diff
-                    closest = f
-            except ValueError:
-                continue
-
-        return closest or village[0]
 
     def _compute_discomfort_index(self, curr: CurrentWeather) -> float | None:
         """불쾌지수 계산. `discomfort_index`/`discomfort_grade` 둘 다에서 재사용."""
@@ -1048,7 +1117,7 @@ class KmaSensor(CoordinatorEntity[KmaForecastCoordinator], RestoreEntity, Sensor
         """센서의 상태값."""
         data = self.coordinator.data
         key = self.entity_description.key
-        now = datetime.datetime.now()  # noqa: DTZ005
+        now = now_kst()
 
         if key == "land_forecast_summary":
             land = data.get("land", [])
@@ -1147,7 +1216,7 @@ class KmaSensor(CoordinatorEntity[KmaForecastCoordinator], RestoreEntity, Sensor
 
         # 오늘 최고/최저 기온 및 비/눈 탐색용 데이터
         village = data.get("village", [])
-        now = datetime.datetime.now()  # noqa: DTZ005
+        now = now_kst()
         today_str = now.strftime("%Y%m%d")
 
         if key in ("today_temp_low", "today_temp_high"):
@@ -1369,6 +1438,12 @@ class KmaSensor(CoordinatorEntity[KmaForecastCoordinator], RestoreEntity, Sensor
         data = self.coordinator.data
         key = self.entity_description.key
 
+        if key == "temperature":
+            observed_at = self.coordinator.get_current().observed_at
+            observed = {"observed_at": observed_at.isoformat() if observed_at else None}
+        else:
+            observed = {}
+
         if key == "land_forecast_summary":
             land = data.get("land", [])
             if land:
@@ -1527,7 +1602,7 @@ class KmaSensor(CoordinatorEntity[KmaForecastCoordinator], RestoreEntity, Sensor
             nxt = self.coordinator.next_precipitation()
             if nxt is None:
                 return {"expected": False}
-            now = datetime.datetime.now()  # noqa: DTZ005
+            now = now_kst()
             hours = round((nxt.dt - now).total_seconds() / 3600.0, 1)
             pty_names = {
                 "1": "비",
@@ -1551,7 +1626,7 @@ class KmaSensor(CoordinatorEntity[KmaForecastCoordinator], RestoreEntity, Sensor
         # 비/눈 예보 상세 속성
         if key == "rain_snow_expected":
             village = data.get("village", [])
-            now = datetime.datetime.now()  # noqa: DTZ005
+            now = now_kst()
             rain_start_dt = None
             pty_code = "0"
             pop = None
@@ -1645,9 +1720,10 @@ class KmaSensor(CoordinatorEntity[KmaForecastCoordinator], RestoreEntity, Sensor
             "food_poisoning_grade",
             "one_line_summary",
         ):
-            curr = self._get_current_forecast()
+            curr = self.coordinator.current_village
             if curr:
                 attrs = {
+                    **observed,
                     "fcst_date": curr.fcst_date,
                     "fcst_time": curr.fcst_time,
                 }
@@ -1701,7 +1777,7 @@ class KmaSensor(CoordinatorEntity[KmaForecastCoordinator], RestoreEntity, Sensor
 
                 return attrs
 
-        return None
+        return observed or None
 
 
 class KmaCurrentDataSourceSensor(
@@ -1834,7 +1910,12 @@ class KmaTyphoonSensor(_KmaHubSensorBase):
 
 
 class KmaApiErrorCountSensor(
-    CoordinatorEntity[KmaForecastCoordinator | KmaImageCoordinator | KmaHubCoordinator],
+    CoordinatorEntity[
+        KmaForecastCoordinator
+        | KmaImageCoordinator
+        | KmaHubCoordinator
+        | KmaAwsStatusCoordinator
+    ],
     SensorEntity,
 ):
     """허브 단위 API별 누적 에러 카운트 진단 센서.
@@ -1851,7 +1932,10 @@ class KmaApiErrorCountSensor(
 
     def __init__(
         self,
-        coordinator: KmaForecastCoordinator | KmaImageCoordinator | KmaHubCoordinator,
+        coordinator: KmaForecastCoordinator
+        | KmaImageCoordinator
+        | KmaHubCoordinator
+        | KmaAwsStatusCoordinator,
         entry: ConfigEntry,
         api_key: str,
     ) -> None:
@@ -1887,6 +1971,100 @@ class KmaApiErrorCountSensor(
             ),
             "current_status": self.coordinator.api_status.get(self._api_key, "unknown"),
         }
+
+
+class _KmaGuardSensor(SensorEntity):
+    """요청 보호 장치의 상태를 보여주는 허브 진단 센서 공통 베이스."""
+
+    _attr_has_entity_name = True
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+    _attr_should_poll = False
+
+    def __init__(
+        self, guard: RequestGuard, entry: ConfigEntry, store: dict[str, Any]
+    ) -> None:
+        self._guard = guard
+        self._store = store
+        self._attr_unique_id = f"{entry.entry_id}_{self._attr_translation_key}"
+        self._attr_device_info = DeviceInfo(
+            identifiers={(DOMAIN, entry.entry_id)},
+            name="기상청 APIhub",
+            manufacturer="Korea Meteorological Administration",
+            model="API Hub",
+            entry_type=DeviceEntryType.SERVICE,
+        )
+
+    async def async_added_to_hass(self) -> None:
+        """보호 장치의 상태가 바뀔 때마다 갱신한다."""
+        self.async_on_remove(self._guard.async_add_listener(self.async_write_ha_state))
+
+
+class KmaCallsTodaySensor(_KmaGuardSensor):
+    """오늘(KST) apihub에 보낸 요청 수."""
+
+    _attr_translation_key = "calls_today"
+    _attr_state_class = SensorStateClass.TOTAL_INCREASING
+    _attr_icon = "mdi:counter"
+
+    @property
+    def native_value(self) -> int:
+        return self._guard.calls_today
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        return {
+            "by_service": self._guard.calls_by_service,
+            "daily_limit": self._guard.limit,
+        }
+
+
+class KmaConnectionStatusSensor(_KmaGuardSensor):
+    """apihub 연결 상태."""
+
+    _attr_translation_key = "connection_status"
+    _attr_device_class = SensorDeviceClass.ENUM
+    _attr_options: ClassVar[list[str]] = CONNECTION_STATES
+    _attr_icon = "mdi:lan-connect"
+
+    @property
+    def native_value(self) -> str:
+        return self._guard.status
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        """멈춰 있으면 재개를 시도할 시각, 정상이면 다음 정기 호출 시각."""
+        next_attempt = self._guard.next_attempt
+        if self._guard.status == "ok":
+            upcoming = [
+                at
+                for coordinator in (
+                    *self._store["coordinators"].values(),
+                    self._store["image_coordinator"],
+                    self._store["hub_coordinator"],
+                )
+                if coordinator is not None
+                and (at := coordinator.next_call_at()) is not None
+            ]
+            if upcoming:
+                next_attempt = dt_util.utc_from_timestamp(min(upcoming))
+        return {
+            "next_attempt": (
+                dt_util.as_local(next_attempt).isoformat() if next_attempt else None
+            ),
+            "only_current_conditions": self._guard.only_current_conditions,
+        }
+
+
+class KmaLastSuccessSensor(_KmaGuardSensor):
+    """마지막으로 정상 응답을 받은 시각."""
+
+    _attr_translation_key = "last_successful_update"
+    _attr_device_class = SensorDeviceClass.TIMESTAMP
+    _attr_icon = "mdi:cloud-check-outline"
+
+    @property
+    def native_value(self) -> datetime.datetime | None:
+        return self._guard.last_success
 
 
 class KmaAwsSensor(CoordinatorEntity[KmaAwsCoordinator], RestoreSensor):

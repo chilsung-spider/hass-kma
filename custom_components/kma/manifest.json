@@ -10,10 +10,10 @@
     "@eigger"
   ],
   "config_flow": true,
-  "documentation": "https://github.com/eigger/hass-kma",
+  "documentation": "https://github.com/chilsung-spider/hass-kma",
   "integration_type": "service",
   "iot_class": "cloud_polling",
-  "issue_tracker": "https://github.com/eigger/hass-kma/issues",
+  "issue_tracker": "https://github.com/chilsung-spider/hass-kma/issues",
   "requirements": [],
-  "version": "2.2.1"
+  "version": "2.3.0"
 }

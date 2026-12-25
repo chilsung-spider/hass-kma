@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import datetime
 import logging
 from typing import Any
 
@@ -25,7 +24,13 @@ from .const import (
     API_STATUS_ZONE_KEYS,
     DOMAIN,
 )
-from .coordinator import KmaForecastCoordinator, KmaHubCoordinator, KmaImageCoordinator
+from .coordinator import (
+    KmaAwsStatusCoordinator,
+    KmaForecastCoordinator,
+    KmaHubCoordinator,
+    KmaImageCoordinator,
+)
+from .helpers import now_kst
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -104,13 +109,12 @@ async def async_setup_entry(
 
     for subentry_id, coordinator in coordinators.items():
         subentry = entry.subentries[subentry_id]
-        async_add_entities(
-            [
-                KmaWarningBinarySensor(coordinator, subentry),
-                KmaPrecipitationBinarySensor(coordinator, subentry),
-            ],
-            config_subentry_id=subentry_id,
-        )
+        zone_entities: list[BinarySensorEntity] = []
+        if "warning_now" in coordinator.services:
+            zone_entities.append(KmaWarningBinarySensor(coordinator, subentry))
+        if not {"ultra", "village_forecast"}.isdisjoint(coordinator.services):
+            zone_entities.append(KmaPrecipitationBinarySensor(coordinator, subentry))
+        async_add_entities(zone_entities, config_subentry_id=subentry_id)
 
     # 허브(통합) 기기: API별 활용신청 상태 진단 센서.
     # Zone별 예·특보 API는 Zone 호출 피드백을 그대로 쓰므로 임의의(첫) Zone
@@ -125,24 +129,27 @@ async def async_setup_entry(
         entities += [
             KmaApiStatusBinarySensor(rep_coordinator, entry, key)
             for key in API_STATUS_ZONE_KEYS
+            if key in rep_coordinator.services
         ]
     image_coordinator: KmaImageCoordinator | None = store.get("image_coordinator")
     if image_coordinator is not None:
         entities += [
             KmaApiStatusBinarySensor(image_coordinator, entry, key)
             for key in API_STATUS_IMAGE_KEYS
+            if key in image_coordinator.services
         ]
     hub_coordinator: KmaHubCoordinator | None = store.get("hub_coordinator")
     if hub_coordinator is not None:
         entities += [
             KmaApiStatusBinarySensor(hub_coordinator, entry, key)
             for key in API_STATUS_HUB_KEYS
+            if key in hub_coordinator.services
         ]
     # AWS 관측소가 하나 이상 설정된 경우에만 허브에 AWS API 상태 센서를 만든다
-    # (상태는 허브 코디네이터가 모든 관측소를 집계해 소유).
-    if hub_coordinator is not None and store.get("aws_coordinators"):
+    # (상태는 모든 관측소를 집계하는 aws_status_coordinator가 소유).
+    if store.get("aws_coordinators"):
         entities += [
-            KmaApiStatusBinarySensor(hub_coordinator, entry, key)
+            KmaApiStatusBinarySensor(store["aws_status_coordinator"], entry, key)
             for key in API_STATUS_AWS_KEYS
         ]
     if entities:
@@ -267,8 +274,7 @@ class KmaPrecipitationBinarySensor(
         nxt = self.coordinator.next_precipitation()
         if nxt is None:
             return None
-        now = datetime.datetime.now()  # noqa: DTZ005
-        hours = (nxt.dt - now).total_seconds() / 3600.0
+        hours = (nxt.dt - now_kst()).total_seconds() / 3600.0
         return nxt, hours
 
     @property
@@ -295,7 +301,12 @@ class KmaPrecipitationBinarySensor(
 
 
 class KmaApiStatusBinarySensor(
-    CoordinatorEntity[KmaForecastCoordinator | KmaImageCoordinator | KmaHubCoordinator],
+    CoordinatorEntity[
+        KmaForecastCoordinator
+        | KmaImageCoordinator
+        | KmaHubCoordinator
+        | KmaAwsStatusCoordinator
+    ],
     BinarySensorEntity,
 ):
     """허브 단위 API 활용신청/접근 상태 센서.
@@ -314,7 +325,10 @@ class KmaApiStatusBinarySensor(
 
     def __init__(
         self,
-        coordinator: KmaForecastCoordinator | KmaImageCoordinator | KmaHubCoordinator,
+        coordinator: KmaForecastCoordinator
+        | KmaImageCoordinator
+        | KmaHubCoordinator
+        | KmaAwsStatusCoordinator,
         entry: ConfigEntry,
         api_key: str,
     ) -> None:

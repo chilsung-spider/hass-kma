@@ -14,7 +14,7 @@ This guide covers common issues and resolutions when using the Korea Meteorologi
 
 - Check `binary_sensor.kma_activation_*` diagnostic entities.
 - If a specific service (e.g. UV index, radar, PM10) shows `off` (unregistered), log in to [KMA APIhub](https://apihub.kma.go.kr/) and request access for that specific API package.
-- Once approved, the sensor will automatically transition to `on` on the next polling cycle.
+- The integration does not call a refused service again for 24 hours. Once your application is approved, press **Recheck API access** on the KMA APIhub device to try at once.
 
 ### 3. Missing Pollen / Seasonal Indices
 
@@ -25,6 +25,12 @@ This guide covers common issues and resolutions when using the Korea Meteorologi
 
 ### 4. Rate Limiting and Error Counts
 
-- KMA APIhub applies hourly or daily rate limits depending on your API key type.
-- The integration creates `sensor.kma_error_count_*` diagnostic sensors to monitor call failures.
-- If error counts increase, consider increasing the update interval in **Settings → Devices & Services → KMA Weather → Configure**.
+- Check **Connection status** on the KMA APIhub device:
+  - `blocked`: KMA could not be reached 3 times in a row, or answered that there were too many requests. All calls are paused. The `next_attempt` attribute shows when the integration will try again. Restarting Home Assistant does not shorten the wait.
+  - `daily_limit`: The daily call limit is used up. Calls resume at midnight Korean time. **Calls today** shows which services used them.
+  - `auth_error`: KMA rejected the API key. Enter a valid key when Home Assistant asks for it.
+- To make fewer calls, turn off services you do not need or raise the minimum interval in **Settings → Devices & Services → KMA APIhub → Configure**.
+
+### 5. Entities Are Missing or "No Longer Provided" After Upgrading from 2.2.1
+
+- Only five services are on by default. Turn on the others you use under **Configure**. Their entities return with the same entity IDs and history.

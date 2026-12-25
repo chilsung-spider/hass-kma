@@ -14,7 +14,7 @@ SUBENTRY_TYPE_AWS_STATION = "aws_station"
 # Zone과 분리되어 있어 Zone 재구성/삭제가 AWS 관리·이력에 영향을 주지 않는다.
 CONF_AWS_STATION_ID = "aws_station_id"
 
-# 자동 폴링 주기(초). 예보 scan_interval(5~180분)을 상속하지 않는다.
+# 자동 폴링 주기(초). 예보 scan_interval(60~720분)을 상속하지 않는다.
 #
 # 왜 300이 아니라 301인가: HA DataUpdateCoordinator._schedule_refresh 는
 #   next = int(loop.time()) + _microsecond + update_interval
@@ -82,6 +82,57 @@ API_STATUS_HUB_KEYS = ["earthquake", "typhoon"]
 # 보고하면 허브가 모든 관측소를 "최악값"으로 집계해 기존 진단 센서
 # (binary_sensor.activation_aws / sensor.error_count_aws)로 노출한다.
 API_STATUS_AWS_KEYS = ["aws"]
+
+# ---------------------------------------------------------------------------
+# 호출할 서비스 선택과 호출 주기
+# ---------------------------------------------------------------------------
+SERVICE_NCST = "ncst"
+SERVICE_ULTRA = "ultra"
+SERVICE_VILLAGE = "village_forecast"
+SERVICE_AWS = "aws"
+# 재인증 화면의 키 검증 호출. 선택 목록에는 없지만 호출 수에는 포함한다.
+SERVICE_AUTH = "auth"
+
+# Zone 코디네이터가 호출하는 서비스. 초단기실황/초단기예보는 활용신청 진단 센서가
+# 없어 API_STATUS_ZONE_KEYS에는 없다.
+ZONE_SERVICES = [SERVICE_NCST, SERVICE_ULTRA, *API_STATUS_ZONE_KEYS]
+# 옵션 화면에 보이는 순서이자, 초단기실황이 꺼져 있을 때 복구 확인 호출을 고르는 순서.
+ALL_SERVICES = [*ZONE_SERVICES, *API_STATUS_IMAGE_KEYS, *API_STATUS_HUB_KEYS]
+
+CONF_SERVICES = "services"
+DEFAULT_SERVICES = [
+    SERVICE_NCST,
+    SERVICE_ULTRA,
+    SERVICE_VILLAGE,
+    "land_forecast",
+    "warning_now",
+]
+
+# 모든 서비스에 적용하는 최소 간격(분). 늦출 수만 있고 당길 수는 없다.
+CONF_SCAN_INTERVAL = "scan_interval"
+DEFAULT_SCAN_INTERVAL = 60
+MIN_SCAN_INTERVAL = 60
+MAX_SCAN_INTERVAL = 720
+
+# 서비스별 최소 호출 간격(분). 목록에 없는 서비스는 DEFAULT_SERVICE_INTERVAL을 쓴다.
+SERVICE_INTERVALS = {
+    SERVICE_NCST: 60,
+    SERVICE_ULTRA: 60,
+    "warning_now": 60,
+    SERVICE_VILLAGE: 180,
+    "land_forecast": 360,
+}
+DEFAULT_SERVICE_INTERVAL = 180
+
+# 하루 호출 한도(KST 자정 기준). 마지막 DAILY_RESERVE회는 초단기실황 전용이다.
+CONF_DAILY_LIMIT = "daily_limit"
+DEFAULT_DAILY_LIMIT = 300
+MIN_DAILY_LIMIT = 50
+MAX_DAILY_LIMIT = 5000
+DAILY_RESERVE = 50
+
+# 초단기실황이 이보다 오래되면 현재값으로 쓰지 않는다.
+NCST_MAX_AGE_HOURS = 3
 
 # 대표 육상 예보구역 위경도 좌표 테이블
 # 포맷: { "대표예보구역코드": (위도, 경도) }

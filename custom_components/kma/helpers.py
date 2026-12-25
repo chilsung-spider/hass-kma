@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import datetime
 import math
 import re
 from typing import Any
@@ -22,6 +23,13 @@ from .const import (
     UV_INDEX_GRADE_EXTREME,
     UV_INDEX_GRADE_THRESHOLDS,
 )
+
+KST = datetime.timezone(datetime.timedelta(hours=9))
+
+
+def now_kst() -> datetime.datetime:
+    """KST 현재시각(naive). 예보 시각이 KST naive라 같은 기준으로 비교한다."""
+    return datetime.datetime.now(KST).replace(tzinfo=None)
 
 
 def parse_pcp(val: str | float | None) -> float | None:

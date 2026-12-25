@@ -49,12 +49,17 @@ import json
 import logging
 import math
 import re
-from collections.abc import Iterator
+from collections.abc import AsyncIterator, Iterator
+from contextlib import asynccontextmanager, contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
-from typing import Any
-from urllib.parse import urljoin, urlsplit
+from typing import TYPE_CHECKING, Any
+from urllib.parse import quote, quote_plus, urljoin, urlsplit
 
 import aiohttp
+
+if TYPE_CHECKING:
+    from .guard import RequestGuard
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -95,11 +100,31 @@ class KmaApiError(Exception):
 
 
 class KmaAuthError(KmaApiError):
-    """authKey가 유효하지 않음."""
+    """authKey 또는 요청이 유효하지 않음."""
+
+
+class KmaInvalidKeyError(KmaAuthError):
+    """서버가 authKey 자체를 거부함. 재인증할 때까지 모든 요청을 멈춘다."""
 
 
 class KmaTransientError(KmaApiError):
-    """502/503/504 또는 연결·타임아웃. 곧바로 다시 치지 않고 잠시 뒤 재시도한다."""
+    """502/503/504 또는 연결·타임아웃."""
+
+
+class KmaConnectionError(KmaTransientError):
+    """서버에 연결하지 못했거나 응답 시간이 초과됨."""
+
+
+class KmaRateLimitError(KmaApiError):
+    """HTTP 429. 서버가 호출이 너무 많다고 응답함."""
+
+
+class KmaRequestBlockedError(KmaApiError):
+    """보호 장치(guard.RequestGuard)가 막아 보내지 않은 요청."""
+
+    def __init__(self, service: str, reason: str) -> None:
+        self.reason = reason
+        super().__init__(f"{service}: 요청을 보내지 않음 ({reason})")
 
 
 class KmaActivationRequiredError(KmaApiError):
@@ -112,6 +137,35 @@ class KmaActivationRequiredError(KmaApiError):
 
 class KmaSecurityPolicyError(KmaApiError):
     """보안 정책(허용되지 않은 도메인, 비보안 HTTP, userinfo 등) 위반 시 발생."""
+
+
+# ---------------------------------------------------------------------------
+# 요청 구분
+# ---------------------------------------------------------------------------
+@dataclass(frozen=True)
+class RequestScope:
+    """진행 중인 요청이 어느 서비스의 것인지. 보호 장치가 허용 여부를 판단할 때 쓴다."""
+
+    service: str
+    target: str  # 호출 시각을 따로 세는 단위("<지역>:<서비스>")
+    probe: bool = False  # 차단 중 연결 복구를 확인하는 요청
+
+
+_request_scope: ContextVar[RequestScope] = ContextVar(
+    "kma_request_scope", default=RequestScope("unknown", "unknown")
+)
+
+
+@contextmanager
+def request_scope(
+    service: str, target: str | None = None, *, probe: bool = False
+) -> Iterator[None]:
+    """이 블록 안에서 보내는 요청을 해당 서비스의 것으로 표시한다."""
+    token = _request_scope.set(RequestScope(service, target or service, probe))
+    try:
+        yield
+    finally:
+        _request_scope.reset(token)
 
 
 # ---------------------------------------------------------------------------
@@ -960,6 +1014,8 @@ def _http_error(endpoint: str, status: int, detail: str = "") -> KmaApiError:
     message = f"{endpoint}: HTTP {status}"
     if detail:
         message = f"{message}: {detail}"
+    if status == 429:
+        return KmaRateLimitError(message)
     if status in _TRANSIENT_HTTP:
         return KmaTransientError(message)
     return KmaApiError(message)
@@ -989,10 +1045,14 @@ def _raise_for_error_payload(status: int, body: str, endpoint: str) -> None:
     code = result.get("status", status)
     message = result.get("message", "")
 
+    if status == 429 or code == 429:
+        raise KmaRateLimitError(f"{endpoint}: status=429 {message}")
     if code == 403:
         raise KmaActivationRequiredError(endpoint, message)
-    if code in (401, 400) or "인증" in message or "유효하지 않은" in message:
-        # 잘못된 키 / 유효하지 않은 API 등
+    if code == 401 or "인증" in message or "유효하지 않은 키" in message:
+        raise KmaInvalidKeyError(f"{endpoint}: {message or code}")
+    if code == 400 or "유효하지 않은" in message:
+        # 유효하지 않은 API 등 — 키가 거부된 것은 아니다.
         raise KmaAuthError(f"{endpoint}: {message or code}")
     if status in _TRANSIENT_HTTP or code in _TRANSIENT_HTTP:
         raise KmaTransientError(f"{endpoint}: status={code} {message}")
@@ -1027,7 +1087,7 @@ def _parse_typ02_items(text: str, name: str) -> list[dict[str, Any]]:
         if code in ("03", "04", "99"):
             return []
         if "SERVICE_KEY" in msg or "인증" in msg:
-            raise KmaAuthError(f"{name}: {msg} ({code})")
+            raise KmaInvalidKeyError(f"{name}: {msg} ({code})")
         raise KmaApiError(f"{name}: {msg} ({code})")
 
     items = response.get("body", {}).get("items", {})
@@ -1035,6 +1095,29 @@ def _parse_typ02_items(text: str, name: str) -> list[dict[str, Any]]:
         return []
     item = items["item"]
     return item if isinstance(item, list) else [item]
+
+
+def _response_error(
+    endpoint: str, status: int, content_type: str, raw: bytes
+) -> KmaApiError | None:
+    """응답이 오류이면 해당 예외를 돌려준다. 보호 장치에 결과를 알리는 데 쓴다."""
+    try:
+        if "json" in content_type:
+            body = raw.decode("utf-8", errors="replace")
+            try:
+                payload: Any = json.loads(body)
+            except json.JSONDecodeError:
+                payload = None
+            if status != 200 or (isinstance(payload, dict) and "result" in payload):
+                _raise_for_error_payload(status, body, endpoint)
+            elif isinstance(payload, dict) and "response" in payload:
+                _parse_typ02_items(body, endpoint)
+    except KmaApiError as err:
+        return err
+    return None if status == 200 else _http_error(endpoint, status)
+
+
+_AUTH_KEY_PARAM = re.compile(r"authKey=[^&\s'\"]*")
 
 
 def _is_allowed_public_url(url: str) -> bool:
@@ -1095,8 +1178,10 @@ class KmaApiClient:
         *,
         base_url: str = BASE_URL,
         timeout: int = DEFAULT_TIMEOUT,
+        guard: RequestGuard | None = None,
     ) -> None:
         self._session = session
+        self._guard = guard
         self._auth_key = auth_key
         self._base_url = base_url.rstrip("/")
         self._timeout = aiohttp.ClientTimeout(
@@ -1137,16 +1222,74 @@ class KmaApiClient:
         # 값이 None인 파라미터는 제거
         query = {k: v for k, v in query.items() if v is not None}
 
-        _LOGGER.debug("KMA GET %s params=%s", endpoint, params)
+        scope = _request_scope.get()
+        async with self._concurrency:
+            # 순서를 기다리는 동안 차단됐을 수 있으므로 보내기 직전에 확인한다.
+            if self._guard is not None:
+                await self._guard.async_admit(scope)
+            completed = False
+            error: KmaApiError | None = None
+            try:
+                _LOGGER.debug("KMA GET %s params=%s", endpoint, params)
+                raw, status, content_type = await self._send(endpoint, url, query)
+                error = _response_error(endpoint, status, content_type, raw)
+                completed = True
+            except KmaConnectionError as err:
+                error = err
+                completed = True
+                raise
+            finally:
+                if self._guard is not None:
+                    self._guard.finish(scope, completed=completed, error=error)
+        return raw, status, content_type
+
+    async def _send(
+        self, endpoint: str, url: str, query: dict[str, Any]
+    ) -> tuple[bytes, int, str]:
+        """요청 하나를 보낸다. 밖으로 나가는 예외와 본문에는 인증키가 없다."""
         try:
-            async with self._concurrency:
-                async with self._session.get(
-                    url, params=query, timeout=self._timeout
-                ) as resp:
-                    raw = await resp.read()
-                    return raw, resp.status, (resp.content_type or "")
+            async with self._session.get(
+                url, params=query, timeout=self._timeout
+            ) as resp:
+                raw = await resp.read()
+                key = self._auth_key.encode()
+                if key and key in raw:
+                    # 오류 페이지가 요청 주소를 그대로 돌려주는 경우.
+                    raw = raw.replace(key, b"***")
+                return raw, resp.status, (resp.content_type or "")
         except (aiohttp.ClientError, asyncio.TimeoutError) as err:
-            raise KmaTransientError(f"{endpoint}: 연결 오류: {err}") from err
+            detail = self._redact(f"{type(err).__name__}: {err}")
+        # aiohttp 예외에는 authKey가 든 URL이 들어 있다. except 블록 밖에서 새로
+        # 만들어 던져야 원래 예외가 트레이스백에 이어 붙지 않는다.
+        raise KmaConnectionError(f"{endpoint}: 연결 오류: {detail}")
+
+    def _redact(self, text: str) -> str:
+        """문자열에서 인증키를 지운다(URL 인코딩된 형태 포함)."""
+        text = _AUTH_KEY_PARAM.sub("authKey=***", text)
+        key = self._auth_key
+        for form in {key, quote(key), quote(key, safe=""), quote_plus(key)} - {""}:
+            text = text.replace(form, "***")
+        return text
+
+    @asynccontextmanager
+    async def _public_slot(self, url: str) -> AsyncIterator[None]:
+        """공개 자원이라도 apihub로 가는 요청이면 보호 장치를 거친다."""
+        if self._guard is None or (urlsplit(url).hostname or "") != APIHUB_HOST:
+            yield
+            return
+        scope = _request_scope.get()
+        await self._guard.async_admit(scope)
+        completed = False
+        error: KmaApiError | None = None
+        try:
+            yield
+            completed = True
+        except aiohttp.ClientError, asyncio.TimeoutError:
+            error = KmaConnectionError(f"{APIHUB_HOST}: 연결 오류")
+            completed = True
+            raise
+        finally:
+            self._guard.finish(scope, completed=completed, error=error)
 
     async def _request_public_binary(
         self, url: str, max_redirects: int = 3
@@ -1166,11 +1309,14 @@ class KmaApiClient:
         try:
             for _ in range(max_redirects + 1):
                 _LOGGER.debug("KMA GET (public) %s", current_url)
-                async with self._session.get(
-                    current_url,
-                    timeout=self._timeout,
-                    allow_redirects=False,
-                ) as resp:
+                async with (
+                    self._public_slot(current_url),
+                    self._session.get(
+                        current_url,
+                        timeout=self._timeout,
+                        allow_redirects=False,
+                    ) as resp,
+                ):
                     if resp.status in (301, 302, 303, 307, 308):
                         location = resp.headers.get("Location")
                         if not location:
@@ -1219,9 +1365,8 @@ class KmaApiClient:
             _LOGGER.debug("공개 이미지 최대 리다이렉트 횟수 초과 (%s)", url)
             return None
         except (aiohttp.ClientError, asyncio.TimeoutError) as err:
-            raise KmaTransientError(
-                f"{current_url}: 공개 이미지 연결 오류: {err}"
-            ) from err
+            detail = self._redact(f"{current_url}: 공개 이미지 연결 오류: {err}")
+        raise KmaTransientError(detail)
 
     async def _request_binary(
         self, endpoint: str, params: dict[str, Any]
@@ -1364,7 +1509,7 @@ class KmaApiClient:
         19컬럼이며 마지막 WF는 큰따옴표로 감싸여 내부 공백 포함.
         """
         if not tmfc1:
-            now = datetime.datetime.now().astimezone()
+            now = _now_kst()
             # 기상청 데이터 안정성을 위해 오늘 00:00 ~ 내일 23:00를 기본 범위로 설정
             tmfc1 = now.strftime("%Y%m%d0000")
             if not tmfc2:
@@ -1435,7 +1580,7 @@ class KmaApiClient:
 
         기본적으로 JSON 응답을 호출 및 디코딩하여 VillageForecast 리스트로 반환.
         """
-        now = datetime.datetime.now().astimezone()
+        now = _now_kst()
         # base_date/base_time 미지정 시 가장 최근 기상청 단기예보 발표 시각 추정
         if not base_date or not base_time:
             base_date = base_date or now.strftime("%Y%m%d")

@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import logging
 import re
+from collections.abc import Mapping
 from typing import Any
 
 import voluptuous as vol
@@ -21,14 +22,30 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import selector
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
-from .api import KmaApiClient, KmaApiError, KmaAuthError
+from .api import (
+    KmaApiClient,
+    KmaApiError,
+    KmaAuthError,
+    KmaRequestBlockedError,
+    request_scope,
+)
 from .aws_stations import AWS_STATION_CATALOG
 from .const import (
+    ALL_SERVICES,
     CONF_AWS_STATION_ID,
+    CONF_DAILY_LIMIT,
+    CONF_SCAN_INTERVAL,
+    CONF_SERVICES,
     DOMAIN,
+    MAX_DAILY_LIMIT,
+    MAX_SCAN_INTERVAL,
+    MIN_DAILY_LIMIT,
+    MIN_SCAN_INTERVAL,
+    SERVICE_AUTH,
     SUBENTRY_TYPE_AWS_STATION,
     SUBENTRY_TYPE_ZONE,
 )
+from .guard import async_get_guard
 from .helpers import (
     aws_station_title,
     get_nearest_land_zone,
@@ -36,6 +53,7 @@ from .helpers import (
     latlon_to_grid,
     parse_aws_station_id,
 )
+from .schedule import daily_limit, enabled_services, scan_interval
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -135,6 +153,7 @@ class KmaConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
     """KMA 통합 설정 흐름 (부모: API 키)."""
 
     VERSION = 1
+    MINOR_VERSION = 2
 
     async def async_step_user(
         self, user_input: dict[str, Any] | None = None
@@ -149,20 +168,10 @@ class KmaConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             await self.async_set_unique_id(auth_key)
             self._abort_if_unique_id_configured()
 
-            session = async_get_clientsession(self.hass)
-            client = KmaApiClient(session, auth_key)
-            try:
-                if not await client.async_validate_auth():
-                    errors["base"] = "invalid_auth"
-            except KmaAuthError:
-                errors["base"] = "invalid_auth"
-            except KmaApiError:
-                errors["base"] = "cannot_connect"
-            except Exception:
-                _LOGGER.exception("API 키 검증 중 오류 발생")
-                errors["base"] = "unknown"
-
-            if not errors:
+            client = KmaApiClient(async_get_clientsession(self.hass), auth_key)
+            if (error := await self._async_validate(client)) is not None:
+                errors["base"] = error
+            else:
                 return self.async_create_entry(
                     title="기상청 APIhub",
                     data={CONF_AUTH_KEY: auth_key},
@@ -172,6 +181,70 @@ class KmaConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         return self.async_show_form(
             step_id="user",
             data_schema=schema,
+            errors=errors,
+            description_placeholders={"apihub_url": APIHUB_URL},
+        )
+
+    @staticmethod
+    async def _async_validate(client: KmaApiClient) -> str | None:
+        """인증키를 확인하고, 문제가 있으면 오류 문구의 key를 돌려준다."""
+        try:
+            with request_scope(SERVICE_AUTH):
+                if await client.async_validate_auth():
+                    return None
+            return "invalid_auth"
+        except KmaRequestBlockedError:
+            return "requests_paused"
+        except KmaAuthError:
+            return "invalid_auth"
+        except KmaApiError:
+            return "cannot_connect"
+        except Exception:
+            _LOGGER.exception("API 키 검증 중 오류 발생")
+            return "unknown"
+
+    async def async_step_reauth(
+        self, _entry_data: Mapping[str, Any]
+    ) -> ConfigFlowResult:
+        """서버가 인증키를 거부해 모든 요청을 멈춘 뒤의 재인증."""
+        return await self.async_step_reauth_confirm()
+
+    async def async_step_reauth_confirm(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """새 인증키를 확인해 저장하고 요청을 재개한다."""
+        errors: dict[str, str] = {}
+        entry = self._get_reauth_entry()
+        if user_input is not None:
+            auth_key = user_input[CONF_AUTH_KEY]
+            # 고유 ID가 인증키이므로, 다른 항목이 이미 쓰는 키는 받지 않는다.
+            existing = await self.async_set_unique_id(auth_key)
+            if existing is not None and existing.entry_id != entry.entry_id:
+                return self.async_abort(reason="already_configured")
+
+            guard = await async_get_guard(self.hass, entry)
+            client = KmaApiClient(
+                async_get_clientsession(self.hass), auth_key, guard=guard
+            )
+            error = await self._async_validate(client)
+            if error is None:
+                guard.async_clear_auth_error()
+            await guard.async_save_now()
+            if error is None:
+                # 키가 바뀌면 업데이트 리스너가 다시 로드한다. 같은 키면 직접 한다.
+                updated = self.hass.config_entries.async_update_entry(
+                    entry,
+                    data={**entry.data, CONF_AUTH_KEY: auth_key},
+                    unique_id=auth_key,
+                )
+                if not updated or not entry.update_listeners:
+                    self.hass.config_entries.async_schedule_reload(entry.entry_id)
+                return self.async_abort(reason="reauth_successful")
+            errors["base"] = error
+
+        return self.async_show_form(
+            step_id="reauth_confirm",
+            data_schema=vol.Schema({vol.Required(CONF_AUTH_KEY): str}),
             errors=errors,
             description_placeholders={"apihub_url": APIHUB_URL},
         )
@@ -192,7 +265,7 @@ class KmaConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
     def async_get_options_flow(
         config_entry: ConfigEntry,
     ) -> KmaOptionsFlowHandler:
-        """옵션 흐름(갱신 주기)."""
+        """옵션 흐름(서비스 선택, 최소 간격, 하루 한도)."""
         return KmaOptionsFlowHandler()
 
 
@@ -335,7 +408,7 @@ class AwsStationSubentryFlowHandler(ConfigSubentryFlow):
 
 
 class KmaOptionsFlowHandler(config_entries.OptionsFlow):
-    """KMA 옵션 관리 흐름 (갱신 주기). config_entry는 베이스에서 자동 제공."""
+    """KMA 옵션 관리 흐름. config_entry는 베이스에서 자동 제공."""
 
     async def async_step_init(
         self, user_input: dict[str, Any] | None = None
@@ -343,11 +416,28 @@ class KmaOptionsFlowHandler(config_entries.OptionsFlow):
         if user_input is not None:
             return self.async_create_entry(title="", data=user_input)
 
-        scan_interval = self.config_entry.options.get("scan_interval", 10)
+        options = self.config_entry.options
         options_schema = vol.Schema(
             {
-                vol.Required("scan_interval", default=scan_interval): vol.All(
-                    vol.Coerce(int), vol.Range(min=5, max=180)
+                vol.Required(
+                    CONF_SERVICES, default=enabled_services(options)
+                ): selector.SelectSelector(
+                    selector.SelectSelectorConfig(
+                        options=ALL_SERVICES,
+                        multiple=True,
+                        mode=selector.SelectSelectorMode.LIST,
+                        translation_key="services",
+                    )
+                ),
+                vol.Required(
+                    CONF_SCAN_INTERVAL, default=scan_interval(options)
+                ): vol.All(
+                    vol.Coerce(int),
+                    vol.Range(min=MIN_SCAN_INTERVAL, max=MAX_SCAN_INTERVAL),
+                ),
+                vol.Required(CONF_DAILY_LIMIT, default=daily_limit(options)): vol.All(
+                    vol.Coerce(int),
+                    vol.Range(min=MIN_DAILY_LIMIT, max=MAX_DAILY_LIMIT),
                 ),
             }
         )

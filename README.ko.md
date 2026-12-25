@@ -6,15 +6,17 @@
 [English](README.md) | **한국어**
 
 <!-- hass-standards:badges:start -->
-[![Release](https://img.shields.io/github/v/release/eigger/hass-kma?style=flat)](https://github.com/eigger/hass-kma/releases)
-[![HACS Default](https://img.shields.io/badge/HACS-Default-41BDF5?style=flat)](#설치)
+[![Release](https://img.shields.io/github/v/release/chilsung-spider/hass-kma?style=flat)](https://github.com/chilsung-spider/hass-kma/releases)
+[![HACS Custom](https://img.shields.io/badge/HACS-Custom-41BDF5?style=flat)](#설치)
 [![Home Assistant minimum](https://img.shields.io/badge/HA-%E2%89%A5%202026.9.0-41BDF5?style=flat)](hacs.json)
-[![Tests](https://img.shields.io/github/actions/workflow/status/eigger/hass-kma/tests.yml?branch=main&style=flat&label=Tests)](https://github.com/eigger/hass-kma/actions/workflows/tests.yml)
-[![Validate](https://img.shields.io/github/actions/workflow/status/eigger/hass-kma/validate.yml?branch=main&style=flat&label=Validate)](https://github.com/eigger/hass-kma/actions/workflows/validate.yml)
-[![License](https://img.shields.io/github/license/eigger/hass-kma?style=flat)](LICENSE)
-[![Downloads](https://img.shields.io/github/downloads/eigger/hass-kma/latest/total?style=flat&color=41BDF5&label=Downloads)](https://github.com/eigger/hass-kma/releases)
+[![Tests](https://img.shields.io/github/actions/workflow/status/chilsung-spider/hass-kma/tests.yml?branch=main&style=flat&label=Tests)](https://github.com/chilsung-spider/hass-kma/actions/workflows/tests.yml)
+[![Validate](https://img.shields.io/github/actions/workflow/status/chilsung-spider/hass-kma/validate.yml?branch=main&style=flat&label=Validate)](https://github.com/chilsung-spider/hass-kma/actions/workflows/validate.yml)
+[![License](https://img.shields.io/github/license/chilsung-spider/hass-kma?style=flat)](LICENSE)
+[![Downloads](https://img.shields.io/github/downloads/chilsung-spider/hass-kma/latest/total?style=flat&color=41BDF5&label=Downloads)](https://github.com/chilsung-spider/hass-kma/releases)
 <!-- hass-standards:badges:end -->
 <!-- hass-standards:header:end -->
+
+> [@eigger](https://github.com/eigger)가 만든 [eigger/hass-kma](https://github.com/eigger/hass-kma)의 포크입니다. 기상청 APIhub 호출 횟수를 줄이고 제한합니다.
 
 ---
 
@@ -40,7 +42,7 @@
   * 지상관측 PM10 자료(5분 간격)로 가장 가까운 관측지점의 농도(`pm10`)와 환경부 기준 등급(`pm10_grade`)을 제공합니다. 시간 평균/최소/최대 통계(`pm10_hourly_avg`)도 별도로 제공됩니다.
 * **자외선지수 / 대기정체지수 / 꽃가루농도위험지수**
   * 기상청 생활기상지수·보건기상지수 API를 사용하며 기존 authKey로 동작합니다.
-  * 자외선지수, 대기정체지수는 3시간 간격, 꽃가루위험지수(참나무/소나무/잡초류)는 일 2회 갱신되며 계절 서비스 기간 외에는 정상적으로 "데이터 없음" 상태가 됩니다.
+  * 기상청은 자외선지수와 대기정체지수를 3시간 간격으로, 꽃가루위험지수(참나무/소나무/잡초류)를 일 2회 발표하며, 꽃가루는 계절 서비스 기간 외에는 정상적으로 "데이터 없음" 상태가 됩니다.
 * **레이더 강수강도 및 레이더/위성/강수예측 이미지**
   * Zone 행정구역 기준 레이더 반사도(dBZ) 수치 센서.
   * 레이더 합성 영상, 위성(적외/가시광선/단파적외/수증기) 영상, 60분 뒤 강수예측(QPF) 영상, 위성 황사 영상을 Picture Entity로 바로 표시할 수 있는 PNG 이미지 엔티티로 제공합니다.
@@ -55,10 +57,12 @@
 * **재난 기상특보 안전 센서 (`binary_sensor.kma_*_warning`)**
   * 거주 지역(광역자치단체 기준)에 특보(호우, 대설, 강풍, 폭염, 한파, 태풍, 황사 등)가 발효되면 즉시 `on` 상태가 되며, 특보 개수·명칭·발효시간·상세 목록을 속성으로 제공합니다.
 * **API 활용신청 상태 진단**
-  * 이 통합이 호출하는 모든 API에 대해 활용신청 여부(`binary_sensor.kma_activation_*`)와 누적 에러 횟수(`sensor.kma_error_count_*`, 마지막 에러 시각 포함) 진단 센서를 자동 생성합니다.
+  * 오늘 호출 수, 연결 상태, 마지막 갱신 성공 시각을 보여줍니다.
+  * 켜진 모든 API에 대해 활용신청 여부(`binary_sensor.kma_activation_*`)와 누적 에러 횟수(`sensor.kma_error_count_*`, 마지막 에러 시각 포함) 진단 센서를 자동 생성합니다.
 * **간편한 설정 흐름**
   * 홈어시스턴트 Zone 엔티티(`zone.*`)를 선택하면 위경도로부터 기상청 격자좌표(nx, ny) 및 최적의 육상/해상 예보구역을 자동 매핑합니다.
-  * 데이터 갱신 주기(기본 10분, 5~180분)를 옵션 화면에서 변경할 수 있습니다.
+* **적은 호출량**
+  * 선택한 서비스만 기본값으로 하루 약 84회 호출합니다. 하루 한도가 있고, 기상청에 연결할 수 없으면 자동으로 멈춥니다.
 
 ---
 
@@ -74,11 +78,11 @@
 ## 설치
 
 <!-- hass-standards:installation:start -->
-[![Open your Home Assistant instance and open a repository inside the Home Assistant Community Store.](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=eigger&repository=hass-kma)
+[![Open your Home Assistant instance and open a repository inside the Home Assistant Community Store.](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=chilsung-spider&repository=hass-kma&category=integration)
 <!-- hass-standards:installation:end -->
 
 1. 위 배지를 클릭해 마켓플레이스에서 저장소를 엽니다.
-2. 저장소를 직접 추가하려면 **설정 → 마켓플레이스 → 링크에서 추가**에서 <https://github.com/eigger/hass-kma>을 입력합니다. 안내가 표시되면 GitHub 계정을 연결합니다.
+2. 저장소를 직접 추가하려면 **설정 → 마켓플레이스 → 링크에서 추가**에서 <https://github.com/chilsung-spider/hass-kma>을 입력합니다. 안내가 표시되면 GitHub 계정을 연결합니다.
 3. **설치**를 선택합니다. 재시작 안내가 표시되면 Home Assistant를 재시작합니다. 설치가 끝나면 [설정](#설정)으로 이동합니다.
 
 <a name="-설정-및-사용-방법"></a>
@@ -90,7 +94,45 @@
 3. **인증키(authKey)**를 입력합니다.
 4. 설정 완료 후 통합 구성요소 카드에서 **지역(Zone) 추가**를 눌러 날씨를 받을 위치를 하나 이상 등록합니다. 등록된 Zone의 위경도로부터 기상청 격자좌표 및 예보구역이 자동 매핑됩니다.
 5. **AWS 관측소 1분 자료(선택)**: 통합 카드에서 **AWS 관측소 추가**를 누르고 **관측소를 검색해 선택**하면(이름·지역·지점번호 표시) 해당 지점의 1분 실측 센서 16종이 추가됩니다. 목록은 기상청 공개 ASOS/AWS/경기도청(SG) 관측소 목록(720지점)을 내장해 별도 메타데이터 API나 추가 요청 없이 검색됩니다. 관측소는 Zone과 독립 서브엔트리라 Zone 관리와 무관하게 추가/삭제할 수 있습니다. 지점번호는 생성 후 변경할 수 없으며, 같은 API 키에 같은 지점을 중복 등록할 수 없습니다. 관측소 서브엔트리를 삭제하면 **AWS 폴링이 중단되고, 그 관측소의 엔티티·디바이스가 레지스트리에서 함께 제거됩니다**(HA가 서브엔트리 소속 레지스트리를 정리합니다). 같은 지점번호를 다시 추가하면 부모 엔트리 ID + 지점번호 기반의 **동일한 고유 ID/식별자**가 재사용됩니다.
-6. **옵션 변경**: 통합 구성요소 카드에서 `설정(Configure)`을 누르면 데이터 갱신 주기를 자유롭게 변경할 수 있습니다(예보 전용 — AWS 갱신 주기는 항상 약 5분(301초)).
+6. **서비스와 한도 선택(선택)**: 통합 구성요소 카드에서 `설정(Configure)`을 누릅니다. [서비스, 호출 한도, 기본값](#서비스-호출-한도-기본값)을 참고하세요.
+
+### 서비스, 호출 한도, 기본값
+
+기상청 APIhub는 너무 자주 호출하는 클라이언트를 차단합니다. 그래서 이 통합은 선택한 서비스만 정해진 시각에 호출합니다. 통합 구성요소 카드에서 `설정(Configure)`을 눌러 다음 옵션을 바꿀 수 있습니다.
+
+| 옵션 | 기본값 | 범위 |
+| --- | --- | --- |
+| **서비스** | 현재 날씨, 초단기예보, 동네예보, 육상예보, 기상특보 | 29개 서비스 중 선택 |
+| **최소 간격** | 60분 | 60~720분 |
+| **하루 호출 한도** | 300회 | 50~5,000회 |
+
+기본값이면 지역 하나당 평소 하루 약 84회 호출합니다.
+
+| 서비스 | 간격 | 하루 호출 수 |
+| --- | --- | --- |
+| 현재 날씨 (`getUltraSrtNcst`) | 1시간 | 24 |
+| 초단기예보 (`getUltraSrtFcst`) | 1시간 | 24 |
+| 기상특보 (`wrn_now_data.php`) | 1시간 | 24 |
+| 동네예보 (`getVilageFcst`) | 3시간 | 8 |
+| 육상예보 (`fct_afs_dl.php`) | 6시간 | 4 |
+| 추가로 켠 그 밖의 서비스 | 3시간 | 각 8 |
+
+* 끈 서비스는 호출하지 않으며 해당 엔티티도 만들지 않습니다. 다시 켜면 같은 ID로 돌아옵니다.
+* 매시 50분 무렵에 호출하며, 설치마다 고정된 최대 3분의 지연을 더합니다.
+* **최소 간격**은 더 자주 호출하는 서비스를 늦추기만 하고 빠르게 하지는 않습니다. 시간 단위로 올림합니다. 180분을 넘기면 현재 기온을 예보값으로 표시하는 시간이 생깁니다.
+* 지역을 추가하면 호출 수도 그만큼 늘어납니다. 이미지, 지진, 태풍 서비스는 모든 지역을 합쳐 한 번만 호출합니다.
+* AWS 관측소 하나는 하루 약 290회 호출합니다. 기본 한도 300회로는 관측소 하나가 예보에 필요한 호출까지 다 쓰므로, 관측소마다 **하루 호출 한도**를 300회씩 늘려 주세요.
+* 하루 한도는 실패한 요청을 포함해 `apihub.kma.go.kr`로 보낸 모든 요청을 세며, 한국 시간 자정에 초기화됩니다. 마지막 50회는 현재 날씨에만 씁니다.
+* **수동 갱신**은 서비스마다 10분에 한 번까지만 호출하며 모든 한도를 지킵니다.
+* 2.2.1 이하에서 올리면 저장된 갱신 주기를 한 번만 60분으로 되돌리고, 기본 서비스만 켭니다.
+
+### 기상청에 연결할 수 없을 때
+
+* 연결이 3회 연속 실패하거나 요청이 너무 많다는 응답(HTTP 429)을 한 번 받으면 모든 호출을 멈춥니다. 30분 뒤 한 번, 한국 시간 자정 직후 한 번, 그 뒤로는 6시간마다 한 번 확인하고, 성공하면 평소대로 재개합니다.
+* 활용신청이 필요하다고 응답한(403) 서비스는 24시간 동안 다시 호출하지 않습니다. 승인을 받은 뒤 기상청 APIhub 기기의 **API 접근 다시 확인** 버튼을 누르면 바로 확인합니다.
+* 기상청이 인증키를 거부하면 모든 호출을 멈추고 Home Assistant가 새 인증키를 요청합니다.
+* 호출 수, 대기 시간, 마지막으로 받은 자료는 재시작하거나 다시 로드해도 유지됩니다.
+* 마지막 관측이 3시간보다 오래되면 현재값을 동네예보에서 가져옵니다. 현재 시각의 예보도 없으면 사용할 수 없음으로 표시합니다. 관측 시각은 기온 센서와 날씨 엔티티의 `observed_at` 속성에서 확인할 수 있습니다.
 
 ---
 
@@ -125,7 +167,11 @@
 
 ### API 활용신청 상태를 확인하려면?
 
-각 API마다 활용신청을 깜빡했거나 승인 대기 중인지 확인할 수 있도록, **기상청 APIhub** 허브 디바이스에 이 통합이 사용하는 API 전체에 대해 진단 센서를 자동으로 생성합니다.
+각 API마다 활용신청을 깜빡했거나 승인 대기 중인지 확인할 수 있도록, **기상청 APIhub** 허브 디바이스에 켜진 API 전체에 대해 진단 센서를 자동으로 생성합니다.
+
+* **오늘 호출 수**: 한국 시간 자정부터 보낸 요청 수. `by_service` 속성에 서비스별 호출 수가 표시됩니다.
+* **연결 상태**: `ok`, `blocked`, `daily_limit`, `auth_error` 중 하나. `next_attempt` 속성에 다음 호출 시각이 표시됩니다.
+* **마지막 갱신 성공**: 마지막으로 정상 응답을 받은 시각.
 
 * **`binary_sensor.kma_activation_<api>`**: 활용신청 완료 + 정상 응답이면 `on`, 미신청(403)이거나 오류면 `off`. `status` 속성에 `ok`/`not_applied`/`error: ...` 상세 상태가 표시됩니다.
 * **`sensor.kma_error_count_<api>`**: 해당 API의 누적 에러 횟수(진단 카테고리). `last_error_time`, `current_status` 속성도 함께 제공합니다.
@@ -173,7 +219,7 @@ mode: single
 
 ### 지역 관측·예보
 
-별도 표시가 없으면 10분마다 갱신합니다.
+[켜진 서비스](#서비스-호출-한도-기본값)의 엔티티만 만들며, 갱신 간격도 서비스에 따라 정해집니다.
 
 | 엔티티 | 출처와 예시 |
 | --- | --- |
@@ -216,7 +262,7 @@ mode: single
 
 ### 전국 단위 자료·영상
 
-10분마다 갱신합니다.
+3시간마다 갱신합니다. 이 서비스는 모두 기본으로 꺼져 있습니다.
 
 | 엔티티 | 출처와 예시 |
 | --- | --- |
@@ -286,7 +332,7 @@ mode: single
 
 ### 레이더 강수강도 / 레이더·위성·강수예측 이미지
 * **레이더 강수강도**: Zone 행정구역코드로 조회하는 반사도(dBZ) 수치 센서입니다. 최신 데이터가 약 20분 지연 후 게시되므로 기본 조회 시각을 25분 전으로 설정합니다. dBZ 값은 강수량(mm)이 아니라 반사 에너지의 로그 스케일 지표라 그대로는 직관적이지 않으므로, 강수없음/안개비/약한비/보통비/강한비/장대비 6단계로 분류한 `radar_precipitation_grade`(ENUM) 센서를 함께 제공합니다. 무에코·관측범위밖 센티널 값(-250 근방)은 "강수없음"으로 처리됩니다.
-* **이미지 엔티티**: 레이더 합성 영상, 위성 적외/가시광선/단파적외/수증기 4채널, 60분 뒤 레이더 초단기 예측 강수(QPF, MAPLE 블렌딩 모델), 위성 황사(IDI) PNG를 Picture Entity 카드로 바로 표시할 수 있습니다. 약 10분 주기로 갱신됩니다.
+* **이미지 엔티티**: 레이더 합성 영상, 위성 적외/가시광선/단파적외/수증기 4채널, 60분 뒤 레이더 초단기 예측 강수(QPF, MAPLE 블렌딩 모델), 위성 황사(IDI) PNG를 Picture Entity 카드로 바로 표시할 수 있습니다. 3시간마다 갱신하며 모두 기본으로 꺼져 있습니다.
 * 레이더/강수예측 이미지는 게시 지연(~15~20분)이 있어 아직 게시되지 않은 시각을 요청하면 오류 응답이 올 수 있으므로 PNG 매직바이트로 실제 이미지 여부를 확인합니다.
 * 위성 가시광선(`vi006`) 채널은 야간에는 관측되지 않아 검은 화면이 됩니다.
 
@@ -345,7 +391,7 @@ GK2A 위성 기반 황사지수(IDI) 이미지를 제공합니다(`image.kma_dus
 SG는 기상청 공개 목록의 ‘경기도청’ 관측소 분류 코드입니다.
 
 * **호출**: `nph-aws2_min`(`disp=1`, `help=0`), 조회 창은 현재 KST 시각 기준 10분 전 ~ 현재(`tm1`/`tm2`).
-* **갱신 주기**: 별도 코디네이터가 **301초 고정**이며 예보 갱신 주기(`scan_interval` 5~180분)와 무관합니다. 코디네이터가 실행되는 동안 네트워크 시도는 성공·실패·수동 갱신을 모두 포함해 **300초에 한 번**을 넘기지 않습니다. 통합을 재로드하면 처음부터 다시 조회합니다.
+* **갱신 주기**: 별도 코디네이터가 **301초 고정**이며 옵션의 최소 간격(`scan_interval`)과 무관합니다. 하루 약 290회 호출하고 하루 한도에 포함되므로, 관측소를 추가하기 전에 [한도를 늘려](#서비스-호출-한도-기본값) 주세요. 코디네이터가 실행되는 동안 네트워크 시도는 성공·실패·수동 갱신을 모두 포함해 **300초에 한 번**을 넘기지 않습니다. 재시작하거나 다시 로드해도 이 간격을 지킵니다.
 * **독립 관리**: AWS 관측소는 Zone과 **별도 서브엔트리**라, Zone을 재구성하거나 삭제해도 AWS 설정에 영향이 없습니다. 관측소마다 코디네이터·디바이스가 하나씩 생기고, 디바이스/센서 고유 ID는 **부모 엔트리 ID + 지점번호** 기반이라 같은 지점을 삭제 후 다시 추가해도 동일한 고유 ID/식별자가 재사용됩니다.
 * **격리**: 예보 코디네이터·센서와 코디네이터/디바이스/고유ID가 완전히 분리되어, AWS 실패(인증·활용신청·네트워크)가 예보 갱신이나 기존 날씨 엔티티를 깨지 않습니다. 진단 파일의 `aws` 블록에서 `status`/`error_count`/`observation_fresh`를 확인할 수 있습니다.
 * **허브 진단 통합**: 설정된 **모든 AWS 관측소**의 활용신청/오류 상태를 허브 디바이스의 기존 진단 센서(`binary_sensor.activation_aws`, `sensor.error_count_aws`)로 집계합니다. 여러 관측소 중 하나라도 실패하면 상태가 내려가며, 성공한 관측소가 실패한 관측소를 지우지 않습니다. **실제 API 시도 결과만** 반영하고(스로틀 캐시 제외) 키·요청 URL·관측값은 노출하지 않습니다.
@@ -384,8 +430,7 @@ SG는 기상청 공개 목록의 ‘경기도청’ 관측소 분류 코드입�
 <!-- hass-standards:support:start -->
 ## 지원
 
-- [Issues](https://github.com/eigger/hass-kma/issues): 버그를 신고하거나 기능을 요청하세요.
-- [Discussions](https://github.com/eigger/hass-kma/discussions): 질문하고 사용 경험을 공유하세요.
+- [Issues](https://github.com/chilsung-spider/hass-kma/issues): 버그를 신고하거나 기능을 요청하세요.
 <!-- hass-standards:support:end -->
 
 <!-- hass-standards:related-projects:start -->

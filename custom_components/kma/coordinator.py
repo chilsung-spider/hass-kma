@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import datetime
 import logging
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Iterable
 from dataclasses import dataclass
 from datetime import timedelta
 from typing import Any
@@ -13,20 +13,23 @@ from typing import Any
 from homeassistant.config_entries import ConfigEntry, ConfigSubentry
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
+from homeassistant.util import dt as dt_util
 
 from .api import (
     AwsObservation,
     KmaActivationRequiredError,
     KmaApiClient,
     KmaApiError,
+    KmaConnectionError,
+    KmaRequestBlockedError,
     KmaTransientError,
+    UltraFcst,
+    UltraNcst,
     VillageForecast,
+    request_scope,
 )
 from .const import (
     API_STATUS_AWS_KEYS,
-    API_STATUS_HUB_KEYS,
-    API_STATUS_IMAGE_KEYS,
-    API_STATUS_ZONE_KEYS,
     AWS_ATTEMPT_INTERVAL_MINUTES,
     AWS_FUTURE_TOLERANCE_MINUTES,
     AWS_MAX_OBSERVATION_AGE_MINUTES,
@@ -36,9 +39,20 @@ from .const import (
     LAND_ZONE_TO_AREA_NO,
     LAND_ZONE_TO_OFFICE_STN,
     LAND_ZONE_TO_PM10_STN,
+    NCST_MAX_AGE_HOURS,
     PROVINCE_WARNING_KEYWORDS,
+    SERVICE_AWS,
 )
-from .helpers import aws_station_key, parse_pcp, parse_sno, redact_auth_key
+from .guard import NOT_APPLIED, RequestGuard
+from .helpers import (
+    KST,
+    aws_station_key,
+    now_kst,
+    parse_pcp,
+    parse_sno,
+    redact_auth_key,
+)
+from .schedule import ServiceSchedule, enabled_services, scan_interval
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -46,23 +60,12 @@ _LOGGER = logging.getLogger(__name__)
 # 관측소 자체의 data["status"]/last_error 는 상세(redacted)하게 유지한다.
 _AWS_HUB_ERROR_SUMMARY = "error: AWS 관측 자료 조회 실패"
 
-API_COOLDOWN = timedelta(minutes=5)
-MAX_TRANSIENT_RETRIES = 3
-_STALE_FOR_API = {
-    "village_forecast": "village_stale",
-    "ncst": "ncst_stale",
-    "ultra": "ultra_stale",
-    "land_forecast": "land_stale",
-    "marine_forecast": "marine_stale",
-    "pm10": "pm10_stale",
-    "uv_index": "uv_index_stale",
-    "air_stagnation": "air_stagnation_stale",
-    "radar_precipitation": "radar_precipitation_stale",
-    "sfc_observation": "sfc_observation_stale",
-    "snow_depth": "snow_depth_stale",
-    "pm10_hourly": "pm10_hourly_stale",
-    "warning_now": "warnings_stale",
-}
+# 502/503/504를 받은 서비스를 한 번만 다시 부르기까지 기다리는 시간(초).
+RETRY_DELAY = 5 * 60
+# 같은 서비스를 다시 부르기까지의 최소 시간(초). 수동 갱신에도 적용한다.
+MIN_CALL_GAP = 10 * 60
+# 호출이 없어도 이 간격으로 상태를 다시 계산해, 오래된 실황이 현재값으로 남지 않게 한다.
+TICK_SECONDS = 10 * 60
 
 
 @dataclass(frozen=True)
@@ -79,6 +82,7 @@ class CurrentWeather:
     sno: float | None  # 1시간 신적설 (cm, 예보값 — 실황엔 없음)
     pop: float | None  # 강수확률 (%, 예보값)
     source: str  # "ncst"(실황) | "village"(단기예보) | "none"
+    observed_at: datetime.datetime | None = None  # 실황 관측시각 (KST aware)
 
 
 @dataclass(frozen=True)
@@ -107,154 +111,17 @@ class _ApiStatusMixin:
     목록에 key를 추가하기만 하면 됨).
     """
 
-    def _init_api_status(self, keys: list[str]) -> None:
+    def _init_api_status(self, keys: Iterable[str]) -> None:
         self._api_error_counts: dict[str, int] = {k: 0 for k in keys}
         self._api_last_error_time: dict[str, datetime.datetime | None] = {
-            k: None for k in keys
+            k: None for k in self._api_error_counts
         }
-        self._api_cooldown_until: dict[str, datetime.datetime] = {}
-        self._transient_retries: dict[str, int] = {}
-        self._cooldown_unsub: Callable[[], None] | None = None
-        self._cooldown_refresh = False
-        self._retry_keys: set[str] | None = None
-        self._next_full_refresh_at: float | None = None
 
-    def _bind_cooldown(self, config_entry: ConfigEntry) -> None:
-        """엔트리 언로드 시 예약된 재시도를 취소한다."""
-        config_entry.async_on_unload(self._cancel_cooldown_refresh)
-
-    def _in_cooldown(self, api_key: str) -> bool:
-        until = self._api_cooldown_until.get(api_key)
-        return (
-            until is not None and datetime.datetime.now(datetime.timezone.utc) < until
+    def _count_error(self, api_key: str) -> None:
+        self._api_error_counts[api_key] = self._api_error_counts.get(api_key, 0) + 1
+        self._api_last_error_time[api_key] = datetime.datetime.now(
+            datetime.timezone.utc
         )
-
-    def _begin_update(self) -> None:
-        """수집 주기·재시작 조회는 재시도 횟수를 새로 센다. 5분 재시도 갱신은 이어서 센다."""
-        if self._cooldown_refresh:
-            self._cooldown_refresh = False
-            if self._regular_refresh_due():
-                self._retry_keys = None
-                self._transient_retries.clear()
-                return
-            self._retry_keys = set(self._api_cooldown_until)
-            self._preserve_regular_schedule()
-            return
-        self._retry_keys = None
-        self._transient_retries.clear()
-
-    def _regular_refresh_due(self) -> bool:
-        nxt = self._next_full_refresh_at
-        return nxt is None or nxt - self.hass.loop.time() <= 1
-
-    def _preserve_regular_schedule(self) -> None:
-        """재시도 갱신이 끝난 뒤 정기 수집 시각을 원래 시점으로 되돌린다."""
-        nxt = self._next_full_refresh_at
-        if nxt is None:
-            return
-        remaining = nxt - self.hass.loop.time()
-        if remaining > 1:
-            self._retry_after = remaining
-
-    @callback
-    def _schedule_refresh(self) -> None:
-        holding = self._retry_after is not None
-        super()._schedule_refresh()
-        if holding or not getattr(self, "_update_interval_seconds", None):
-            return
-        self._next_full_refresh_at = (
-            self.hass.loop.time() + self._update_interval_seconds
-        )
-
-    def _skip_healthy(self, api_key: str) -> bool:
-        """5분 재시도에서는 직전에 일시 오류가 난 API만 다시 호출한다."""
-        return self._retry_keys is not None and api_key not in self._retry_keys
-
-    def _arm_transient_cooldown(self, api_key: str, label: str, err: Exception) -> None:
-        """일시 오류 API를 5분간 건너뛴다. 추가 재시도는 MAX_TRANSIENT_RETRIES회까지."""
-        minutes = int(API_COOLDOWN.total_seconds() // 60)
-        self._api_cooldown_until[api_key] = (
-            datetime.datetime.now(datetime.timezone.utc) + API_COOLDOWN
-        )
-        count = self._transient_retries.get(api_key, 0) + 1
-        self._transient_retries[api_key] = count
-        if count > MAX_TRANSIENT_RETRIES:
-            _LOGGER.warning(
-                "%s 일시 오류 재시도가 %d회에 도달해 다음 수집 주기까지 기다립니다: %s",
-                label,
-                MAX_TRANSIENT_RETRIES,
-                err,
-            )
-            return
-        _LOGGER.warning(
-            "%s 일시 오류로 %d분 뒤 재시도합니다 (%d/%d): %s",
-            label,
-            minutes,
-            count,
-            MAX_TRANSIENT_RETRIES,
-            err,
-        )
-        if self._cooldown_unsub is not None:
-            return
-        from homeassistant.helpers.event import async_call_later
-
-        self._cooldown_unsub = async_call_later(
-            self.hass, API_COOLDOWN.total_seconds(), self._handle_cooldown_refresh
-        )
-
-    @callback
-    def _handle_cooldown_refresh(self, _now: datetime.datetime) -> None:
-        self._cooldown_unsub = None
-        self._cooldown_refresh = True
-        self.hass.async_create_task(self.async_request_refresh())
-
-    def _cancel_cooldown_refresh(self) -> None:
-        if self._cooldown_unsub is not None:
-            self._cooldown_unsub()
-            self._cooldown_unsub = None
-
-    async def _fetch_optional(
-        self,
-        api_key: str,
-        label: str,
-        factory: Callable[[], Awaitable[Any]],
-        *,
-        default: Any = None,
-        previous: Any = None,
-    ) -> tuple[Any, str]:
-        """선택적 API 호출. 상태: ok | not_applied | cooldown | error: 메시지."""
-        if self._skip_healthy(api_key):
-            prev_status = (self.data or {}).get("api_status", {}).get(api_key, "ok")
-            return previous, prev_status
-        if self._in_cooldown(api_key):
-            _LOGGER.debug("%s 쿨다운 중이라 호출을 건너뜁니다.", label)
-            return default, "cooldown"
-        try:
-            result = await factory()
-        except KmaActivationRequiredError:
-            _LOGGER.warning("%s API 미신청(403). 활용신청이 필요합니다.", label)
-            return default, "not_applied"
-        except KmaTransientError as err:
-            self._arm_transient_cooldown(api_key, label, err)
-            return default, f"error: {err}"
-        except KmaApiError as err:
-            _LOGGER.warning("%s 업데이트 경고: %s", label, err)
-            return default, f"error: {err}"
-        self._transient_retries.pop(api_key, None)
-        self._api_cooldown_until.pop(api_key, None)
-        return result, "ok"
-
-    def _record_api_status(self, status: dict[str, str]) -> None:
-        """status 딕셔너리("ok"/"not_applied"/"error: ...")를 보고 에러 카운트를 갱신."""
-        now_utc = datetime.datetime.now(datetime.timezone.utc)
-        for api_key, api_stat in status.items():
-            if self._retry_keys is not None and api_key not in self._retry_keys:
-                continue
-            if isinstance(api_stat, str) and api_stat.startswith("error"):
-                self._api_error_counts[api_key] = (
-                    self._api_error_counts.get(api_key, 0) + 1
-                )
-                self._api_last_error_time[api_key] = now_utc
 
     @property
     def api_status(self) -> dict[str, str]:
@@ -272,7 +139,267 @@ class _ApiStatusMixin:
         return dict(self._api_last_error_time)
 
 
-class KmaForecastCoordinator(_ApiStatusMixin, DataUpdateCoordinator[dict[str, Any]]):
+@dataclass(frozen=True)
+class _Service:
+    """서비스 하나를 부르는 방법과 결과를 담는 방법."""
+
+    label: str
+    data_key: str
+    fetch: Callable[[], Awaitable[Any]]
+    # 정상 응답이 비어 있을 때 이전 값을 유지할지. 비시즌이나 발표 없음처럼 빈 값이
+    # 정상인 자료는 False로 두어, 끝난 정보가 남지 않게 한다.
+    keep_when_empty: bool = True
+    empty: Any = None
+    # (새 값, 이전 값)으로 실제 저장할 값을 만든다.
+    merge: Callable[[Any, Any], Any] | None = None
+
+
+def _is_empty(value: Any) -> bool:
+    return value is None or (isinstance(value, list) and not value)
+
+
+class _ServiceCoordinator(_ApiStatusMixin, DataUpdateCoordinator[dict[str, Any]]):
+    """켜진 서비스를 각자의 주기에 맞춰 부르는 공통 코디네이터.
+
+    갱신은 10분마다 돌지만 그때 부를 차례가 된 서비스만 요청한다. 나머지는 이전
+    값을 그대로 둔다. 실제 허용 여부는 RequestGuard가 정한다.
+    """
+
+    def __init__(
+        self,
+        hass: HomeAssistant,
+        config_entry: ConfigEntry,
+        guard: RequestGuard | None,
+        *,
+        name: str,
+        prefix: str,
+        services: dict[str, _Service],
+        signature: str = "",
+    ) -> None:
+        enabled = enabled_services(config_entry.options)
+        self._services = {key: services[key] for key in enabled if key in services}
+        self._guard = guard
+        self._prefix = prefix
+        self._schedule = ServiceSchedule(
+            scan_interval(config_entry.options), guard.offset if guard else 0
+        )
+        self._init_api_status(self._services)
+        self._retry_at: dict[str, float] = {}
+        self._stale: set[str] = set()
+        self._received_at: dict[str, float] = {}
+        self._manual: set[str] = set()
+        self._probe: str | None = None
+        # 겹친 갱신이 서로의 결과를 이전 값으로 덮어쓰지 않게 한다.
+        self._update_lock = asyncio.Lock()
+        super().__init__(
+            hass,
+            _LOGGER,
+            config_entry=config_entry,
+            name=name,
+            update_interval=timedelta(seconds=TICK_SECONDS),
+        )
+        if guard is not None:
+            guard.bind(prefix, signature)
+            self.data = self._restore()
+
+    def _target(self, service: str) -> str:
+        return f"{self._prefix}:{service}"
+
+    def _restore(self) -> dict[str, Any]:
+        """재시작 전에 받은 자료와 상태로 시작한다."""
+        data: dict[str, Any] = {}
+        status: dict[str, str] = {}
+        for service, spec in self._services.items():
+            target = self._target(service)
+            if (last := self._guard.recall_status(target)) is not None:
+                status[service] = last
+                if last != "ok":
+                    self._stale.add(service)
+            if (stored := self._guard.recall_value(target)) is not None:
+                data[spec.data_key], self._received_at[service] = stored
+        data["api_status"] = status
+        return data
+
+    # -- 부를 차례 ------------------------------------------------------------
+
+    def _is_due(self, service: str, now: float) -> bool:
+        # 차단이 풀리기 전에 지나간 호출은 한꺼번에 채우지 않고 다음 슬롯을 기다린다.
+        resumed_at = self._guard.resumed_at or 0
+        if resumed_at < self._retry_at.get(service, 0) <= now:
+            return True
+        slot = self._schedule.current_slot(service, now)
+        if slot <= resumed_at:
+            return False
+        last = self._guard.last_call(self._target(service))
+        return last is None or last < slot - MIN_CALL_GAP
+
+    def _next_due(self, service: str, now: float) -> float:
+        if self._is_due(service, now):
+            return now
+        slot = self._schedule.next_slot(service, now)
+        last = self._guard.last_call(self._target(service))
+        if last is not None and last >= slot - MIN_CALL_GAP:
+            slot += self._schedule.period(service)
+        return min(slot, self._retry_at.get(service, slot))
+
+    def next_call_at(self) -> float | None:
+        """다음 정기 호출 시각. 부를 서비스가 없으면 None."""
+        now = dt_util.utcnow().timestamp()
+        return min(
+            (
+                self._next_due(service, now)
+                for service in self._services
+                if not self._guard.is_refused(service)
+            ),
+            default=None,
+        )
+
+    @callback
+    def _schedule_refresh(self) -> None:
+        """다음 슬롯, 재시도, 10분 경계 중 가장 이른 때에 갱신한다."""
+        now = dt_util.utcnow().timestamp()
+        ticks = [(now // TICK_SECONDS + 1) * TICK_SECONDS]
+        ticks += [self._schedule.next_slot(service, now) for service in self._services]
+        ticks += [at for at in self._retry_at.values() if at > now]
+        # HA가 초 아래를 버리고 예약하므로, 정해진 시각보다 이르지 않게 1초를 더한다.
+        self.update_interval = timedelta(seconds=min(ticks) - now + 1)
+        super()._schedule_refresh()
+
+    @property
+    def services(self) -> list[str]:
+        """이 코디네이터가 부르는 서비스."""
+        return list(self._services)
+
+    @callback
+    def mark_manual_refresh(self, services: Iterable[str] | None = None) -> None:
+        """다음 갱신에서 차례가 아니어도 부르게 한다(10분에 한 번까지)."""
+        wanted = self._services if services is None else services
+        self._manual.update(service for service in wanted if service in self._services)
+
+    async def async_probe(self, service: str) -> None:
+        """연결 복구를 확인하도록 이 서비스만 한 번 부른다."""
+        self._probe = service
+        await self.async_refresh()
+
+    # -- 갱신 ----------------------------------------------------------------
+
+    async def _async_update_data(self) -> dict[str, Any]:
+        """차례가 된 서비스만 부른다. 실패한 서비스는 이전 값을 유지한다."""
+        async with self._update_lock:
+            return await self._async_call_due_services()
+
+    async def _async_call_due_services(self) -> dict[str, Any]:
+        now = dt_util.utcnow().timestamp()
+        probe, self._probe = self._probe, None
+        data = dict(self.data or {})
+        status = dict(data.get("api_status", {}))
+        if probe is not None:
+            await self._call(probe, data, status, probe=True)
+        else:
+            manual, self._manual = self._manual, set()
+            await asyncio.gather(
+                *(
+                    self._call(service, data, status)
+                    for service in self._services
+                    if self._is_due(service, now)
+                    or (service in manual and self._gap_passed(service, now))
+                )
+            )
+        data["api_status"] = status
+        return data
+
+    def _gap_passed(self, service: str, now: float) -> bool:
+        last = self._guard.last_call(self._target(service))
+        return last is None or now - last >= MIN_CALL_GAP
+
+    async def _call(
+        self,
+        service: str,
+        data: dict[str, Any],
+        status: dict[str, str],
+        *,
+        probe: bool = False,
+    ) -> None:
+        """서비스 하나를 부르고 결과를 data와 status에 반영한다."""
+        spec = self._services[service]
+        target = self._target(service)
+        if not probe and (reason := self._guard.refusal(service)) is not None:
+            _LOGGER.debug("%s 호출을 건너뜁니다: %s", spec.label, reason)
+            self._stale.add(service)
+            return
+        retrying = self._retry_at.pop(service, None) is not None
+        result: Any = None
+        try:
+            with request_scope(service, target, probe=probe):
+                result = await spec.fetch()
+        except KmaRequestBlockedError as err:
+            _LOGGER.debug("%s 호출을 건너뜁니다: %s", spec.label, err.reason)
+            self._stale.add(service)
+            return
+        except KmaActivationRequiredError:
+            _LOGGER.warning(
+                "%s API 미신청(403). 활용신청이 필요합니다. 24시간 동안 부르지 않습니다.",
+                spec.label,
+            )
+            outcome = NOT_APPLIED
+        except KmaConnectionError as err:
+            # 서비스마다 경고하지 않는다. 연결이 끊기면 RequestGuard가 한 번 알린다.
+            _LOGGER.debug("%s 연결 실패: %s", spec.label, err)
+            outcome = f"error: {err}"
+        except KmaTransientError as err:
+            _LOGGER.warning("%s 일시 오류: %s", spec.label, err)
+            outcome = f"error: {err}"
+            if not retrying:
+                self._retry_at[service] = dt_util.utcnow().timestamp() + RETRY_DELAY
+        except KmaApiError as err:
+            _LOGGER.warning("%s 업데이트 경고: %s", spec.label, err)
+            outcome = f"error: {err}"
+        except Exception:
+            # 한 서비스의 해석 오류로 함께 받은 다른 자료까지 버리지 않는다.
+            _LOGGER.exception("%s 응답을 처리하지 못했습니다.", spec.label)
+            outcome = "error: 응답 처리 실패"
+        else:
+            outcome = "ok"
+
+        status[service] = outcome
+        self._guard.remember(target, outcome)
+        if outcome.startswith("error"):
+            self._count_error(service)
+        self._apply(service, outcome, result, data)
+
+    def _apply(
+        self, service: str, outcome: str, result: Any, data: dict[str, Any]
+    ) -> None:
+        spec = self._services[service]
+        previous = data.get(spec.data_key)
+        empty = _is_empty(result)
+        if outcome.startswith("error") or (empty and spec.keep_when_empty):
+            if outcome != "ok" or not _is_empty(previous):
+                self._stale.add(service)
+            data.setdefault(spec.data_key, spec.empty)
+            return
+        if empty:
+            value = spec.empty
+        elif spec.merge is not None:
+            value = spec.merge(result, previous)
+        else:
+            value = result
+        data[spec.data_key] = value
+        self._stale.discard(service)
+        self._received_at[service] = dt_util.utcnow().timestamp()
+        self._guard.remember_value(self._target(service), value)
+
+    @property
+    def api_status(self) -> dict[str, str]:
+        """API별 접근 상태. 403 대기 중인 서비스는 어느 지역에서든 not_applied다."""
+        status = dict(super().api_status)
+        for service in self._services:
+            if self._guard.is_refused(service):
+                status[service] = NOT_APPLIED
+        return status
+
+
+class KmaForecastCoordinator(_ServiceCoordinator):
     """KMA 예·특보 데이터 코디네이터 (Zone 서브엔트리 단위)."""
 
     def __init__(
@@ -281,6 +408,7 @@ class KmaForecastCoordinator(_ApiStatusMixin, DataUpdateCoordinator[dict[str, An
         client: KmaApiClient,
         config_entry: ConfigEntry,
         subentry: ConfigSubentry,
+        guard: RequestGuard,
     ) -> None:
         """코디네이터 초기화."""
         self.client = client
@@ -301,450 +429,264 @@ class KmaForecastCoordinator(_ApiStatusMixin, DataUpdateCoordinator[dict[str, An
         self.lat = subentry.data["latitude"]
         self.lon = subentry.data["longitude"]
 
-        # API별 누적 에러 카운트 / 마지막 에러 시각 (HA 재시작 전까지 유지)
-        self._init_api_status(API_STATUS_ZONE_KEYS)
-        self._refresh_meta: dict[str, bool] = {
-            "village_stale": False,
-            "land_stale": False,
-            "marine_stale": False,
-            "warnings_stale": False,
-            "ncst_stale": False,
-            "ultra_stale": False,
-            "pm10_stale": False,
-            "uv_index_stale": False,
-            "air_stagnation_stale": False,
-            "oak_pollen_stale": False,
-            "pine_pollen_stale": False,
-            "weed_pollen_stale": False,
-            "radar_precipitation_stale": False,
-            "sfc_observation_stale": False,
-            "snow_depth_stale": False,
-            "pm10_hourly_stale": False,
-        }
-
-        scan_interval = config_entry.options.get("scan_interval", 10)
-
         super().__init__(
             hass,
-            _LOGGER,
-            config_entry=config_entry,
+            config_entry,
+            guard,
             name=f"{DOMAIN}_{subentry.subentry_id}",
-            update_interval=timedelta(minutes=scan_interval),
+            prefix=subentry.subentry_id,
+            services=self._service_table(),
+            # Zone을 다른 위치로 재구성하면 이전 위치의 자료를 쓰지 않는다.
+            signature=f"{self.nx},{self.ny},{self.land_reg},{self.marine_reg}",
         )
-        self._bind_cooldown(config_entry)
 
-    async def _fetch_village(
-        self, now: datetime.datetime
-    ) -> tuple[list, str, str | None]:
-        """동네예보. 빈 응답(NODATA)만 이전 발표시각으로 재시도한다.
-
-        504·타임아웃 같은 일시 오류는 바로 멈추고 쿨다운한다.
-        """
-        if self._skip_healthy("village_forecast"):
-            prev_status = (
-                (self.data or {}).get("api_status", {}).get("village_forecast", "ok")
-            )
-            return (self.data or {}).get("village", []), prev_status, None
-        if self._in_cooldown("village_forecast"):
-            _LOGGER.debug("동네예보 쿨다운 중이라 호출을 건너뜁니다.")
-            return [], "cooldown", None
-
-        village_forecasts: list = []
-        village_status = "error"
-        last_error = None
-        for base_date, base_time in self._iter_forecast_base_times(now):
-            try:
-                village_forecasts = await self.client.async_get_village_forecast(
-                    self.nx, self.ny, base_date=base_date, base_time=base_time
-                )
-            except KmaActivationRequiredError as err:
-                village_status = "not_applied"
-                last_error = str(err)
-                _LOGGER.warning("동네예보 API 미신청(403). 활용신청이 필요합니다.")
-                break
-            except KmaTransientError as err:
-                last_error = str(err)
-                self._arm_transient_cooldown("village_forecast", "동네예보", err)
-                break
-            except KmaApiError as err:
-                last_error = str(err)
-                _LOGGER.debug(
-                    "동네예보 base_time=%s%s 호출 실패: %s", base_date, base_time, err
-                )
-                continue
-            village_status = "ok"
-            last_error = None
-            self._transient_retries.pop("village_forecast", None)
-            self._api_cooldown_until.pop("village_forecast", None)
-            if village_forecasts:
-                break
-        status = (
-            f"error: {last_error}"
-            if village_status == "error" and last_error
-            else village_status
-        )
-        return village_forecasts, status, last_error
-
-    async def _async_update_data(self) -> dict[str, Any]:
-        """기상청 API로부터 실시간 예보 및 특보 데이터를 가져옵니다.
-
-        각 API의 응답 결과(정상/미신청/오류)를 data["api_status"]에 기록하여
-        허브 단위 진단 센서가 활용신청 상태를 표시할 수 있도록 한다.
-        활용신청 미완료(403)는 통합 실패로 처리하지 않고 해당 데이터만 비운다.
-        """
-        self._begin_update()
-        data: dict[str, Any] = {}
-        status: dict[str, str] = {}
-        refresh_meta = {key: False for key in self._refresh_meta}
-
-        # 서로 독립인 API는 한 번에 요청한다. 동시 실행 수는 클라이언트가 제한한다.
-        # 동네예보는 빈 응답(NODATA)일 때만 이전 발표시각으로 재시도한다.
-        now = datetime.datetime.now()  # noqa: DTZ005
-        (
-            (village_forecasts, status["village_forecast"], last_error),
-            ncst,
-            ultra,
-            (land, status["land_forecast"]),
-            (marine, status["marine_forecast"]),
-            (pm10_obs, status["pm10"]),
-            (uv_obs, status["uv_index"]),
-            (air_obs, status["air_stagnation"]),
-            (oak_obs, status["oak_pollen"]),
-            (pine_obs, status["pine_pollen"]),
-            (weed_obs, status["weed_pollen"]),
-            (radar_obs, status["radar_precipitation"]),
-            (sfc_obs, status["sfc_observation"]),
-            (heat_obs, status["heat_wave_risk"]),
-            (cold_obs, status["cold_wave_risk"]),
-            (hazard_obs, status["hazard_info"]),
-            (commentary_obs, status["weather_commentary"]),
-            (snow_obs, status["snow_depth"]),
-            (pm10_hourly_obs, status["pm10_hourly"]),
-            (warnings, status["warning_now"]),
-        ) = await asyncio.gather(
-            self._fetch_village(now),
-            self._fetch_optional(
-                "ncst",
+    def _service_table(self) -> dict[str, _Service]:
+        client = self.client
+        return {
+            "ncst": _Service(
                 "초단기실황",
-                lambda: self.client.async_get_ultra_ncst(self.nx, self.ny),
-                previous=(self.data or {}).get("ncst"),
+                "ncst",
+                lambda: client.async_get_ultra_ncst(self.nx, self.ny),
             ),
-            self._fetch_optional(
-                "ultra",
+            "ultra": _Service(
                 "초단기예보",
-                lambda: self.client.async_get_ultra_fcst(self.nx, self.ny),
-                default=[],
-                previous=(self.data or {}).get("ultra", []),
+                "ultra",
+                lambda: client.async_get_ultra_fcst(self.nx, self.ny),
+                empty=[],
             ),
-            self._fetch_optional(
-                "land_forecast",
+            "village_forecast": _Service(
+                "동네예보",
+                "village",
+                self._fetch_village,
+                empty=[],
+                merge=self._merge_village,
+            ),
+            "land_forecast": _Service(
                 "육상예보",
-                lambda: self.client.async_get_land_forecast(self.land_reg),
-                default=[],
-                previous=(self.data or {}).get("land", []),
+                "land",
+                lambda: client.async_get_land_forecast(self.land_reg),
+                empty=[],
             ),
-            self._fetch_optional(
-                "marine_forecast",
+            "marine_forecast": _Service(
                 "해상예보",
-                lambda: self.client.async_get_marine_forecast(self.marine_reg),
-                default=[],
-                previous=(self.data or {}).get("marine", []),
+                "marine",
+                lambda: client.async_get_marine_forecast(self.marine_reg),
+                empty=[],
             ),
-            self._fetch_optional(
-                "pm10",
-                "미세먼지(PM10)",
-                lambda: self.client.async_get_pm10_now(stn=self.stn),
-                previous=(self.data or {}).get("pm10"),
-            ),
-            self._fetch_optional(
-                "uv_index",
-                "자외선지수",
-                lambda: self.client.async_get_uv_index(area_no=self.area_no),
-                previous=(self.data or {}).get("uv_index"),
-            ),
-            self._fetch_optional(
-                "air_stagnation",
-                "대기정체지수",
-                lambda: self.client.async_get_air_stagnation_index(
-                    area_no=self.area_no
-                ),
-                previous=(self.data or {}).get("air_stagnation"),
-            ),
-            self._fetch_optional(
-                "oak_pollen",
-                "꽃가루(참나무)",
-                lambda: self.client.async_get_oak_pollen_risk(area_no=self.area_no),
-                previous=(self.data or {}).get("oak_pollen"),
-            ),
-            self._fetch_optional(
-                "pine_pollen",
-                "꽃가루(소나무)",
-                lambda: self.client.async_get_pine_pollen_risk(area_no=self.area_no),
-                previous=(self.data or {}).get("pine_pollen"),
-            ),
-            self._fetch_optional(
-                "weed_pollen",
-                "꽃가루(잡초류)",
-                lambda: self.client.async_get_weed_pollen_risk(area_no=self.area_no),
-                previous=(self.data or {}).get("weed_pollen"),
-            ),
-            self._fetch_optional(
-                "radar_precipitation",
-                "레이더 강수강도",
-                lambda: self.client.async_get_radar_precipitation(
-                    dong_code=self.area_no
-                ),
-                previous=(self.data or {}).get("radar_precipitation"),
-            ),
-            self._fetch_optional(
-                "sfc_observation",
-                "고해상도 지상관측",
-                lambda: self.client.async_get_sfc_observation(
-                    lat=self.lat, lon=self.lon
-                ),
-                previous=(self.data or {}).get("sfc_observation"),
-            ),
-            self._fetch_optional(
-                "heat_wave_risk",
-                "영향예보(폭염)",
-                lambda: self.client.async_get_heat_wave_risk(stn=self.office_stn),
-                previous=(self.data or {}).get("heat_wave_risk"),
-            ),
-            self._fetch_optional(
-                "cold_wave_risk",
-                "영향예보(한파)",
-                lambda: self.client.async_get_cold_wave_risk(stn=self.office_stn),
-                previous=(self.data or {}).get("cold_wave_risk"),
-            ),
-            self._fetch_optional(
-                "hazard_info",
-                "기상정보",
-                lambda: self.client.async_get_hazard_info(stn=self.office_stn),
-                previous=(self.data or {}).get("hazard_info"),
-            ),
-            self._fetch_optional(
-                "weather_commentary",
-                "날씨해설",
-                lambda: self.client.async_get_weather_commentary(stn=self.office_stn),
-                previous=(self.data or {}).get("weather_commentary"),
-            ),
-            self._fetch_optional(
-                "snow_depth",
-                "적설관측",
-                lambda: self.client.async_get_snow_depth(stn=self.stn),
-                previous=(self.data or {}).get("snow_depth"),
-            ),
-            self._fetch_optional(
-                "pm10_hourly",
-                "미세먼지 시간통계",
-                lambda: self.client.async_get_pm10_hourly_stats(stn=self.stn),
-                previous=(self.data or {}).get("pm10_hourly"),
-            ),
-            self._fetch_optional(
-                "warning_now",
+            "warning_now": _Service(
                 "기상특보",
-                lambda: self.client.async_get_warning_now(),
-                default=[],
-                previous=(self.data or {}).get("warnings", []),
+                "warnings",
+                lambda: client.async_get_warning_now(),
+                keep_when_empty=False,
+                empty=[],
+                merge=self._filter_warnings,
             ),
+            "pm10": _Service(
+                "미세먼지(PM10)",
+                "pm10",
+                lambda: client.async_get_pm10_now(stn=self.stn),
+            ),
+            "uv_index": _Service(
+                "자외선지수",
+                "uv_index",
+                lambda: client.async_get_uv_index(area_no=self.area_no),
+            ),
+            "air_stagnation": _Service(
+                "대기정체지수",
+                "air_stagnation",
+                lambda: client.async_get_air_stagnation_index(area_no=self.area_no),
+            ),
+            # 꽃가루는 계절 서비스라 비시즌에는 빈 응답이 정상이다.
+            "oak_pollen": _Service(
+                "꽃가루(참나무)",
+                "oak_pollen",
+                lambda: client.async_get_oak_pollen_risk(area_no=self.area_no),
+                keep_when_empty=False,
+            ),
+            "pine_pollen": _Service(
+                "꽃가루(소나무)",
+                "pine_pollen",
+                lambda: client.async_get_pine_pollen_risk(area_no=self.area_no),
+                keep_when_empty=False,
+            ),
+            "weed_pollen": _Service(
+                "꽃가루(잡초류)",
+                "weed_pollen",
+                lambda: client.async_get_weed_pollen_risk(area_no=self.area_no),
+                keep_when_empty=False,
+            ),
+            "radar_precipitation": _Service(
+                "레이더 강수강도",
+                "radar_precipitation",
+                lambda: client.async_get_radar_precipitation(dong_code=self.area_no),
+            ),
+            "sfc_observation": _Service(
+                "고해상도 지상관측",
+                "sfc_observation",
+                lambda: client.async_get_sfc_observation(lat=self.lat, lon=self.lon),
+            ),
+            # 비시즌에는 위험구역이 없어 빈 값이 정상이다.
+            "heat_wave_risk": _Service(
+                "영향예보(폭염)",
+                "heat_wave_risk",
+                lambda: client.async_get_heat_wave_risk(stn=self.office_stn),
+                keep_when_empty=False,
+            ),
+            "cold_wave_risk": _Service(
+                "영향예보(한파)",
+                "cold_wave_risk",
+                lambda: client.async_get_cold_wave_risk(stn=self.office_stn),
+                keep_when_empty=False,
+            ),
+            # 최근 24시간 내 발표분이 없으면 빈 값이 정상이다.
+            "hazard_info": _Service(
+                "기상정보",
+                "hazard_info",
+                lambda: client.async_get_hazard_info(stn=self.office_stn),
+                keep_when_empty=False,
+            ),
+            "weather_commentary": _Service(
+                "날씨해설",
+                "weather_commentary",
+                lambda: client.async_get_weather_commentary(stn=self.office_stn),
+                keep_when_empty=False,
+            ),
+            "snow_depth": _Service(
+                "적설관측",
+                "snow_depth",
+                lambda: client.async_get_snow_depth(stn=self.stn),
+            ),
+            "pm10_hourly": _Service(
+                "미세먼지 시간통계",
+                "pm10_hourly",
+                lambda: client.async_get_pm10_hourly_stats(stn=self.stn),
+            ),
+        }
+
+    async def _fetch_village(self) -> list[VillageForecast]:
+        """동네예보. 최신 발표분이 비어 있을 때만 직전 발표분을 한 번 더 조회한다."""
+        latest, earlier = self._iter_forecast_base_times(now_kst(), count=2)
+        forecasts = await self._get_village(*latest)
+        if forecasts:
+            return forecasts
+        try:
+            return await self._get_village(*earlier)
+        except KmaRequestBlockedError:
+            return []
+
+    async def _get_village(self, base_date: str, base_time: str) -> list:
+        return await self.client.async_get_village_forecast(
+            self.nx, self.ny, base_date=base_date, base_time=base_time
         )
-        ncst = ncst[0]
-        ultra = ultra[0] or []
-        if not village_forecasts and self.data and "village" in self.data:
-            data["village"] = self.data["village"]
-            refresh_meta["village_stale"] = True
-            _LOGGER.debug("동네예보 데이터가 비어 있어 이전 값을 유지합니다.")
-        else:
-            data["village"] = village_forecasts
 
-        # 1-2. 초단기실황/초단기예보 — 실패하면 이전 값을 유지하고, 없어도 단기예보로 폴백한다.
-        if ncst is None and (self.data or {}).get("ncst") is not None:
-            refresh_meta["ncst_stale"] = True
-        data["ncst"] = ncst or (self.data or {}).get("ncst")
+    @staticmethod
+    def _merge_village(
+        new: list[VillageForecast], previous: list[VillageForecast] | None
+    ) -> list[VillageForecast]:
+        """새 발표분은 다음 시각부터 시작하므로, 그 전까지는 이전 발표분을 남긴다."""
+        first = min(f"{v.fcst_date}{v.fcst_time}" for v in new)
+        current_hour = now_kst().strftime("%Y%m%d%H00")
+        kept = [
+            v
+            for v in previous or []
+            if current_hour <= f"{v.fcst_date}{v.fcst_time}" < first
+        ]
+        return kept + new
 
-        if not ultra and (self.data or {}).get("ultra"):
-            refresh_meta["ultra_stale"] = True
-        data["ultra"] = ultra or (self.data or {}).get("ultra", [])
-
-        if not land and self.data and "land" in self.data:
-            data["land"] = self.data["land"]
-            refresh_meta["land_stale"] = True
-            _LOGGER.debug("육상예보 데이터가 비어 있어 이전 값을 유지합니다.")
-        else:
-            data["land"] = land
-
-        if not marine and self.data and "marine" in self.data:
-            data["marine"] = self.data["marine"]
-            refresh_meta["marine_stale"] = True
-            _LOGGER.debug("해상예보 데이터가 비어 있어 이전 값을 유지합니다.")
-        else:
-            data["marine"] = marine
-
-        if pm10_obs is None and self.data and "pm10" in self.data:
-            data["pm10"] = self.data["pm10"]
-            refresh_meta["pm10_stale"] = True
-            _LOGGER.debug("PM10 데이터가 없어 이전 값을 유지합니다.")
-        else:
-            data["pm10"] = pm10_obs
-
-        if uv_obs is None and self.data and "uv_index" in self.data:
-            data["uv_index"] = self.data["uv_index"]
-            refresh_meta["uv_index_stale"] = True
-        else:
-            data["uv_index"] = uv_obs
-
-        if air_obs is None and self.data and "air_stagnation" in self.data:
-            data["air_stagnation"] = self.data["air_stagnation"]
-            refresh_meta["air_stagnation_stale"] = True
-        else:
-            data["air_stagnation"] = air_obs
-
-        # 3-4. 꽃가루농도위험지수 3종 (계절 서비스 — 비시즌 None은 정상 상태이므로
-        # 이전 값을 이어붙이지 않는다. 이어붙이면 시즌 종료 후에도 옛 값이 남아 오해를 준다).
-        data["oak_pollen"] = oak_obs
-        data["pine_pollen"] = pine_obs
-        data["weed_pollen"] = weed_obs
-
-        # 3-5. 행정구역별 레이더 강수강도 (WthrRadarInfoService/getCompCappiQcdArea)
-        # 실측 결과 특정 지역(광주, 구코드 2900000000 — 통합특별시 개편으로 대체된
-        # 레거시 코드)에서 간헐적으로 오류가 발생함이 확인되어(2026-07-01), 실패 시
-        # 이전 값을 유지한다.
-        if radar_obs is None and self.data and "radar_precipitation" in self.data:
-            data["radar_precipitation"] = self.data["radar_precipitation"]
-            refresh_meta["radar_precipitation_stale"] = True
-        else:
-            data["radar_precipitation"] = radar_obs
-
-        # 3-6. 고해상도 지상관측 (sfc_nc_var.php) [실측 검증 2026-07-02]
-        if sfc_obs is None and self.data and "sfc_observation" in self.data:
-            data["sfc_observation"] = self.data["sfc_observation"]
-            refresh_meta["sfc_observation_stale"] = True
-        else:
-            data["sfc_observation"] = sfc_obs
-
-        # 3-7. 영향예보 폭염/한파 (ifs_fct_pstt.php) [실측 검증 2026-07-02]
-        # 비시즌에는 위험구역이 없어 level=None이 정상 상태이므로 이전 값을 이어붙이지 않는다.
-        data["heat_wave_risk"] = heat_obs
-        data["cold_wave_risk"] = cold_obs
-
-        # 3-8. 기상정보/날씨해설 (관서별 텍스트 속보) [실측 검증 2026-07-02]
-        # 최근 24시간 내 발표분이 없으면 None이 정상 상태이므로 이전 값을 이어붙이지 않는다.
-        data["hazard_info"] = hazard_obs
-        data["weather_commentary"] = commentary_obs
-
-        # 3-9. 적설관측 (kma_snow1.php) [실측 검증 2026-07-02]
-        if snow_obs is None and self.data and "snow_depth" in self.data:
-            data["snow_depth"] = self.data["snow_depth"]
-            refresh_meta["snow_depth_stale"] = True
-        else:
-            data["snow_depth"] = snow_obs
-
-        # 3-10. 미세먼지(PM10) 시간통계 (dst_pm10_hr.php) [실측 검증 2026-07-02]
-        if pm10_hourly_obs is None and self.data and "pm10_hourly" in self.data:
-            data["pm10_hourly"] = self.data["pm10_hourly"]
-            refresh_meta["pm10_hourly_stale"] = True
-        else:
-            data["pm10_hourly"] = pm10_hourly_obs
-
-        # 특보 호출 실패·쿨다운 시에는 이전 특보를 유지하고, 성공했으나 내용이 없으면 빈 목록으로 갱신한다.
-        warning_failed = status["warning_now"] == "cooldown" or status[
-            "warning_now"
-        ].startswith("error")
-        if warning_failed and self.data and "warnings" in self.data:
-            data["warnings"] = self.data["warnings"]
-            refresh_meta["warnings_stale"] = True
-            _LOGGER.debug("기상특보 호출이 실패하여 이전 특보 데이터를 유지합니다.")
-        else:
-            keywords = PROVINCE_WARNING_KEYWORDS.get(self.land_reg, [])
-            data["warnings"] = [
-                w
-                for w in warnings
-                if any(
-                    kw in w.get("REG_UP_KO", "") or kw in w.get("REG_KO", "")
-                    for kw in keywords
-                )
-            ]
-
-        if self._retry_keys is not None:
-            for api_key, stale_key in _STALE_FOR_API.items():
-                if api_key not in self._retry_keys:
-                    refresh_meta[stale_key] = self._refresh_meta.get(stale_key, False)
-
-        data["api_status"] = status
-        self._record_api_status(status)
-
-        # 일시 오류로 셋업 전체를 실패시키지 않는다. 받은 값(또는 이전 값)을 올리고
-        # 5분 재시도에서는 일시 오류가 났던 API만 다시 조회한다.
-        if str(status.get("village_forecast", "")).startswith("error"):
-            if self.data is not None:
-                _LOGGER.warning(
-                    "동네예보 API 호출이 일시적으로 실패하여 이전 값을 유지합니다: %s",
-                    last_error,
-                )
-            else:
-                _LOGGER.warning(
-                    "동네예보 API 호출이 실패했습니다. 받은 데이터만 반영하고 나중에 재시도합니다: %s",
-                    last_error,
-                )
-
-        self._refresh_meta = refresh_meta
-        return data
+    def _filter_warnings(
+        self, new: list[dict[str, Any]], _previous: list[dict[str, Any]] | None
+    ) -> list[dict[str, Any]]:
+        """전국 특보에서 이 지역의 특보만 남긴다."""
+        keywords = PROVINCE_WARNING_KEYWORDS.get(self.land_reg, [])
+        return [
+            w
+            for w in new
+            if any(
+                kw in w.get("REG_UP_KO", "") or kw in w.get("REG_KO", "")
+                for kw in keywords
+            )
+        ]
 
     @property
     def refresh_meta(self) -> dict[str, bool]:
-        """마지막 갱신에서 이전 값을 유지한 데이터 항목 여부."""
-        return dict(self._refresh_meta)
+        """마지막으로 새 자료를 받지 못해 이전 값을 유지한 데이터 항목 여부."""
+        return {
+            f"{spec.data_key}_stale": service in self._stale
+            for service, spec in self._services.items()
+        }
 
-    def _nearest_village(self) -> VillageForecast | None:
-        """현재 시각에 가장 가까운 동네예보 레코드(폴백/POP용)."""
-        village: list[VillageForecast] = (self.data or {}).get("village", [])
-        if not village:
+    @property
+    def current_village(self) -> VillageForecast | None:
+        """현재 시각(KST 정시)의 동네예보 레코드. 없으면 None."""
+        current_hour = now_kst().strftime("%Y%m%d%H00")
+        for vf in (self.data or {}).get("village") or []:
+            if f"{vf.fcst_date}{vf.fcst_time}" == current_hour:
+                return vf
+        return None
+
+    @property
+    def has_upcoming_village(self) -> bool:
+        """현재 시각 이후의 동네예보가 하나라도 있는지."""
+        current_hour = now_kst().strftime("%Y%m%d%H00")
+        return any(
+            f"{vf.fcst_date}{vf.fcst_time}" >= current_hour
+            for vf in (self.data or {}).get("village") or []
+        )
+
+    def _current_ultra(self) -> UltraFcst | None:
+        """현재 시각의 초단기예보. 아직 시작 전이면 첫 시각, 모두 지났으면 None."""
+        current_hour = now_kst().strftime("%Y%m%d%H00")
+        for uf in (self.data or {}).get("ultra") or []:
+            if f"{uf.fcst_date}{uf.fcst_time}" >= current_hour:
+                return uf
+        return None
+
+    def _current_ncst(self) -> tuple[UltraNcst, datetime.datetime] | None:
+        """현재값으로 쓸 수 있는 실황과 관측시각. 3시간이 지났으면 None."""
+        ncst = (self.data or {}).get("ncst")
+        if ncst is None:
             return None
-        now = datetime.datetime.now()  # noqa: DTZ005
-        best, best_diff = None, None
-        for vf in village:
-            try:
-                vdt = datetime.datetime.strptime(
-                    f"{vf.fcst_date}{vf.fcst_time}", "%Y%m%d%H%M"
-                )  # noqa: DTZ007
-            except ValueError:
-                continue
-            diff = abs((vdt - now).total_seconds())
-            if best_diff is None or diff < best_diff:
-                best, best_diff = vf, diff
-        return best or village[0]
+        try:
+            observed_at = datetime.datetime.strptime(
+                f"{ncst.base_date}{ncst.base_time}", "%Y%m%d%H%M"
+            )  # noqa: DTZ007
+        except ValueError:
+            return None
+        if now_kst() - observed_at > timedelta(hours=NCST_MAX_AGE_HOURS):
+            return None
+        return ncst, observed_at.replace(tzinfo=KST)
 
     def get_current(self) -> CurrentWeather:
         """현재 날씨를 실황(getUltraSrtNcst) 우선으로 반환.
 
         실황에 없는 하늘상태(SKY)는 초단기예보(getUltraSrtFcst)로 보완하고,
-        강수확률(POP)은 단기예보에서 가져온다. 실황이 없으면 단기예보로 폴백.
+        강수확률(POP)은 단기예보에서 가져온다. 실황이 없거나 3시간이 지났으면 현재
+        시각의 단기예보를 쓰고, 그것도 없으면 source가 "none"이다.
         """
-        data = self.data or {}
-        ncst = data.get("ncst")
-        ultra: list = data.get("ultra") or []
-        vf = self._nearest_village()
+        vf = self.current_village
+        # 적설(SNO)과 강수확률(POP)은 실황에 없으므로 단기예보에서 가져온다.
+        sno = parse_sno(vf.sno) if vf else None
         pop = vf.pop if vf else None
 
-        # 적설(SNO)은 실황에 없으므로 단기예보(가장 가까운 시각)에서 가져온다.
-        sno = parse_sno(vf.sno) if vf else None
-
-        if ncst is not None:
-            sky = ultra[0].sky if ultra else (vf.sky if vf else None)
-            pty = (
-                ncst.pty if ncst.pty is not None else (ultra[0].pty if ultra else None)
-            )
+        if (current := self._current_ncst()) is not None:
+            ncst, observed_at = current
+            uf = self._current_ultra()
+            if uf is not None:
+                sky = uf.sky
+            else:
+                sky = vf.sky if vf else None
             return CurrentWeather(
                 tmp=ncst.t1h,
                 reh=ncst.reh,
                 wsd=ncst.wsd,
                 vec=ncst.vec,
-                pty=pty,
+                pty=ncst.pty if ncst.pty is not None else (uf.pty if uf else None),
                 sky=sky,
                 pcp=ncst.rn1,
                 sno=sno,
                 pop=pop,
                 source="ncst",
+                observed_at=observed_at,
             )
         if vf is not None:
             return CurrentWeather(
@@ -756,7 +698,7 @@ class KmaForecastCoordinator(_ApiStatusMixin, DataUpdateCoordinator[dict[str, An
                 sky=vf.sky,
                 pcp=parse_pcp(vf.pcp),
                 sno=sno,
-                pop=vf.pop,
+                pop=pop,
                 source="village",
             )
         return CurrentWeather(
@@ -824,21 +766,21 @@ class KmaForecastCoordinator(_ApiStatusMixin, DataUpdateCoordinator[dict[str, An
                 )
             )
 
+        # 갱신이 멈춰 있어도 이미 지난 시각의 예보를 앞으로의 예보로 내놓지 않는다.
+        current_hour = now_kst().replace(minute=0, second=0, microsecond=0)
+        points = [point for point in points if point.dt >= current_hour]
         points.sort(key=lambda p: p.dt)
         return points
 
     def next_precipitation(self) -> ForecastPoint | None:
         """앞으로 강수가 시작되는 가장 가까운 예보 포인트. 없으면 None."""
-        now = datetime.datetime.now()  # noqa: DTZ005
         for p in self.forecast_points():
-            if p.dt < now - datetime.timedelta(hours=1):
-                continue
             if p.pty and p.pty != "0":
                 return p
         return None
 
     def _iter_forecast_base_times(
-        self, now: datetime.datetime, count: int = 4
+        self, now: datetime.datetime, count: int
     ) -> list[tuple[str, str]]:
         """최근 발표시각부터 과거로 count개의 (base_date, base_time) 후보를 반환.
 
@@ -883,7 +825,7 @@ class KmaAwsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
     예보/Zone 코디네이터와 완전히 분리되어, AWS의 실패/정체가 예보 갱신 결과를
     깨지 않는다. 자동 폴링 주기는 예보 scan_interval
-    (5~180분)을 상속하지 않고 `AWS_POLL_INTERVAL_SECONDS`(301초) 고정이며(여유의
+    (60~720분)을 상속하지 않고 `AWS_POLL_INTERVAL_SECONDS`(301초) 고정이며(여유의
     근거는 const.py 주석 참고), 실제 네트워크 시도는 성공·실패·수동 갱신을 모두
     포함해 300초에 한 번을 넘기지 않는다(마지막 "시도" 기준 — 마지막 "성공"
     시각과는 별도로 추적).
@@ -900,9 +842,12 @@ class KmaAwsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         client: KmaApiClient,
         config_entry: ConfigEntry,
         subentry: ConfigSubentry,
+        guard: RequestGuard | None = None,
     ) -> None:
         """AWS 코디네이터 초기화. 호출 전에 aws_station_id가 검증되어 있어야 한다."""
         self.client = client
+        self._guard = guard
+        self._probe = False
         self.subentry = subentry
         self.aws_station_id = int(subentry.data[CONF_AWS_STATION_ID])
         # 부모 엔트리 ID + 지점번호 기반의 안정 식별 키(서브엔트리 ID와 무관).
@@ -910,9 +855,14 @@ class KmaAwsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.aws_unique_key = aws_station_key(
             config_entry.entry_id, self.aws_station_id
         )
-        self._last_attempt: datetime.datetime | None = None
+        self._target = f"{SERVICE_AWS}:{self.aws_station_id}"
+        # 재시작해도 5분 간격을 지키도록 저장된 마지막 호출 시각에서 이어 간다.
+        last_call = guard.last_call(self._target) if guard is not None else None
+        self._last_attempt: datetime.datetime | None = (
+            dt_util.utc_from_timestamp(last_call) if last_call is not None else None
+        )
         # 실제 시도 결과를 보고할 허브 코디네이터(셋업에서 주입). 없으면 집계 생략.
-        self.hub_coordinator: KmaHubCoordinator | None = None
+        self.hub_coordinator: KmaHubCoordinator | KmaAwsStatusCoordinator | None = None
         # 언로드/비활성화 표시 — 진행 중이던 HTTP가 늦게 끝나도 스냅샷을
         # 되살리지 않도록 한다.
         self._shutdown = False
@@ -923,6 +873,13 @@ class KmaAwsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             name=f"{DOMAIN}_{self.aws_unique_key}",
             update_interval=timedelta(seconds=AWS_POLL_INTERVAL_SECONDS),
         )
+        if guard is not None and (last := guard.recall_status(self._target)):
+            self.data = {"status": last}
+
+    async def async_probe(self, _service: str) -> None:
+        """연결 복구를 확인하도록 간격과 관계없이 한 번 부른다."""
+        self._probe = True
+        await self.async_refresh()
 
     async def async_shutdown(self) -> None:
         """언로드/비활성화 시 폴링을 정리하고 허브 집계에서 제거한다.
@@ -985,9 +942,12 @@ class KmaAwsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
         # 5분 스로틀: 마지막 네트워크 시도(성공/실패/수동 갱신 포함)로부터
         # 5분이 지나지 않았으면 호출하지 않고 이전 데이터를 그대로 둔다.
+        probe, self._probe = self._probe, False
         last_attempt = self._last_attempt
-        if last_attempt is not None and now - last_attempt < timedelta(
-            minutes=AWS_ATTEMPT_INTERVAL_MINUTES
+        if (
+            not probe
+            and last_attempt is not None
+            and now - last_attempt < timedelta(minutes=AWS_ATTEMPT_INTERVAL_MINUTES)
         ):
             _LOGGER.debug(
                 "AWS 코디네이터 %s 스로틀 적용 — 네트워크 시도를 건너뜁니다.",
@@ -995,13 +955,22 @@ class KmaAwsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             )
             return base
 
+        # 차단, 하루 한도, 403 대기 중이면 시도하지 않는다(시도로 세지도 않는다).
+        if self._guard is not None and not probe:
+            reason = self._guard.refusal(SERVICE_AWS)
+            if reason is not None:
+                if reason == NOT_APPLIED:
+                    base["status"] = NOT_APPLIED
+                return base
+
         self._last_attempt = now
-        base["last_attempt"] = now
 
         try:
-            observation = await self.client.async_get_aws_observation(
-                stn=self.aws_station_id
-            )
+            with request_scope(SERVICE_AWS, self._target, probe=probe):
+                observation = await self.client.async_get_aws_observation(
+                    stn=self.aws_station_id
+                )
+            base["last_attempt"] = now
             # 셧다운 이후 도착한 응답은 스냅샷을 갱신하지 않는다.
             if self._shutdown:
                 return base
@@ -1024,8 +993,12 @@ class KmaAwsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             else:
                 # 스냅샷 통째 교체 — 결측 필드를 예전 스냅샷에서 채우지 않는다.
                 base["observation"] = observation
+        except KmaRequestBlockedError:
+            self._last_attempt = last_attempt
+            return base
         except KmaActivationRequiredError as err:
             message = redact_auth_key(str(err))
+            base["last_attempt"] = now
             base["status"] = "not_applied"
             base["error_count"] += 1
             base["last_error"] = message
@@ -1039,14 +1012,21 @@ class KmaAwsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             # AWS의 어떤 실패도 예외로 새지 않게 막는다(예보 코디네이터와 무관하게,
             # 셋업도 AWS 때문에 깨지면 안 된다).
             message = redact_auth_key(str(err))
+            base["last_attempt"] = now
             base["status"] = f"error: {message}"
             base["error_count"] += 1
             base["last_error"] = message
             base["last_error_time"] = now
-            _LOGGER.warning(
+            # 연결 실패는 RequestGuard가 차단할 때 한 번만 경고한다.
+            _LOGGER.log(
+                logging.DEBUG
+                if isinstance(err, KmaConnectionError)
+                else logging.WARNING,
                 "AWS 관측 자료 갱신 실패 — 이전 관측값을 유지합니다: %s",
                 message,
             )
+        if self._guard is not None:
+            self._guard.remember(self._target, base["status"])
         # 실제 시도 결과만 허브 집계에 보고한다(스로틀 캐시·셧다운 후
         # 도착한 응답은 위에서 조기 반환되어 여기 오지 않는다). 허브에는 URL/요청
         # 파라미터/토큰/관측값 없는 짧은 요약만 넘기고, 관측소 자체 상태
@@ -1061,7 +1041,7 @@ class KmaAwsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         return base
 
 
-class KmaImageCoordinator(_ApiStatusMixin, DataUpdateCoordinator[dict[str, Any]]):
+class KmaImageCoordinator(_ServiceCoordinator):
     """레이더/위성/강수예측 이미지 코디네이터 (허브 단위, Zone과 무관한 전국 이미지 세트).
 
     ImageEntity는 `image_last_updated`를 코디네이터 갱신 시점에만 바꿔야 하므로
@@ -1074,131 +1054,72 @@ class KmaImageCoordinator(_ApiStatusMixin, DataUpdateCoordinator[dict[str, Any]]
     """
 
     def __init__(
-        self, hass: HomeAssistant, client: KmaApiClient, config_entry: ConfigEntry
+        self,
+        hass: HomeAssistant,
+        client: KmaApiClient,
+        config_entry: ConfigEntry,
+        guard: RequestGuard,
     ) -> None:
         self.client = client
-        self._init_api_status(API_STATUS_IMAGE_KEYS)
         super().__init__(
             hass,
-            _LOGGER,
-            config_entry=config_entry,
+            config_entry,
+            guard,
             name=f"{DOMAIN}_image",
-            update_interval=timedelta(minutes=10),
-        )
-        self._bind_cooldown(config_entry)
-
-    async def _fetch_image(
-        self,
-        data: dict[str, Any],
-        key: str,
-        label: str,
-        factory: Callable[[], Awaitable[Any]],
-    ) -> str:
-        """이미지를 조회해 data[key]에 저장하고, 활용신청 상태 문자열을 반환한다."""
-        if self._skip_healthy(key):
-            return (self.data or {}).get("api_status", {}).get(key, "ok")
-        if self._in_cooldown(key):
-            _LOGGER.debug("%s 쿨다운 중이라 호출을 건너뜁니다.", label)
-            return "cooldown"
-        try:
-            image = await factory()
-            if image is not None:
-                data[key] = image
-            self._transient_retries.pop(key, None)
-            self._api_cooldown_until.pop(key, None)
-            return "ok"
-        except KmaActivationRequiredError:
-            _LOGGER.warning("%s API 미신청(403). 활용신청이 필요합니다.", label)
-            return "not_applied"
-        except KmaTransientError as err:
-            self._arm_transient_cooldown(key, label, err)
-            return f"error: {err}"
-        except KmaApiError as err:
-            _LOGGER.debug("%s 갱신 실패: %s", label, err)
-            return f"error: {err}"
-
-    async def _async_update_data(self) -> dict[str, Any]:
-        """레이더/위성/강수예측 최신 이미지를 조회. 실패/미게시 시 이전 값을 유지."""
-        self._begin_update()
-        data: dict[str, Any] = dict(self.data or dict.fromkeys(API_STATUS_IMAGE_KEYS))
-        status: dict[str, str] = {}
-
-        (
-            status["radar"],
-            status["satellite"],
-            status["precipitation_forecast"],
-            status["satellite_visible"],
-            status["satellite_shortwave_ir"],
-            status["satellite_water_vapor"],
-            status["dust_satellite"],
-        ) = await asyncio.gather(
-            self._fetch_image(
-                data, "radar", "레이더 이미지", self.client.async_get_radar_image
-            ),
-            self._fetch_image(
-                data, "satellite", "위성 이미지", self.client.async_get_satellite_image
-            ),
-            self._fetch_image(
-                data,
-                "precipitation_forecast",
-                "강수예측 이미지",
-                self.client.async_get_precipitation_forecast_image,
-            ),
-            self._fetch_image(
-                data,
-                "satellite_visible",
-                "위성 가시광선 이미지",
-                lambda: self.client.async_get_satellite_image(obs="vi006"),
-            ),
-            self._fetch_image(
-                data,
-                "satellite_shortwave_ir",
-                "위성 단파적외 이미지",
-                lambda: self.client.async_get_satellite_image(obs="sw038"),
-            ),
-            self._fetch_image(
-                data,
-                "satellite_water_vapor",
-                "위성 수증기 이미지",
-                lambda: self.client.async_get_satellite_image(obs="wv069"),
-            ),
-            self._fetch_image(
-                data,
-                "dust_satellite",
-                "황사위성영상",
-                self.client.async_get_dust_satellite_image,
-            ),
+            prefix="image",
+            services={
+                "radar": _Service(
+                    "레이더 이미지", "radar", lambda: client.async_get_radar_image()
+                ),
+                "satellite": _Service(
+                    "위성 이미지",
+                    "satellite",
+                    lambda: client.async_get_satellite_image(),
+                ),
+                "precipitation_forecast": _Service(
+                    "강수예측 이미지",
+                    "precipitation_forecast",
+                    lambda: client.async_get_precipitation_forecast_image(),
+                ),
+                "satellite_visible": _Service(
+                    "위성 가시광선 이미지",
+                    "satellite_visible",
+                    lambda: client.async_get_satellite_image(obs="vi006"),
+                ),
+                "satellite_shortwave_ir": _Service(
+                    "위성 단파적외 이미지",
+                    "satellite_shortwave_ir",
+                    lambda: client.async_get_satellite_image(obs="sw038"),
+                ),
+                "satellite_water_vapor": _Service(
+                    "위성 수증기 이미지",
+                    "satellite_water_vapor",
+                    lambda: client.async_get_satellite_image(obs="wv069"),
+                ),
+                "dust_satellite": _Service(
+                    "황사위성영상",
+                    "dust_satellite",
+                    lambda: client.async_get_dust_satellite_image(),
+                ),
+            },
         )
 
-        data["api_status"] = status
-        self._record_api_status(status)
-        return data
+    def received_at(self, service: str) -> datetime.datetime | None:
+        """이미지를 받은 시각. 재시작 뒤 되살린 이미지는 원래 받은 시각이다."""
+        received = self._received_at.get(service)
+        return dt_util.utc_from_timestamp(received) if received is not None else None
 
 
-class KmaHubCoordinator(_ApiStatusMixin, DataUpdateCoordinator[dict[str, Any]]):
-    """지진/태풍 코디네이터 (허브 단위, Zone과 무관한 전국 데이터).
+class _AwsStatusMixin(_ApiStatusMixin):
+    """AWS 관측소별 시도 결과를 모아 허브 진단 센서로 노출한다."""
 
-    이미지가 아니라 구조화된 데이터라 KmaImageCoordinator와는 별도로 둔다.
-    지진은 발생 즉시성이 중요하지만 apihub 자체가 실시간 푸시가 아니라 폴링
-    API이므로, 다른 허브 데이터와 같은 10분 주기로 통일한다.
-    """
-
-    def __init__(
-        self, hass: HomeAssistant, client: KmaApiClient, config_entry: ConfigEntry
-    ) -> None:
-        self.client = client
+    def _init_aws_status(self) -> None:
         # AWS 관측소별 "실제 시도" 결과(지점번호 -> ok/not_applied/error: …).
         # 허브가 모든 관측소를 최악값으로 집계해 기존 진단 센서로 노출한다.
         self._aws_station_status: dict[int, str] = {}
-        self._init_api_status(API_STATUS_HUB_KEYS + API_STATUS_AWS_KEYS)
-        super().__init__(
-            hass,
-            _LOGGER,
-            config_entry=config_entry,
-            name=f"{DOMAIN}_hub",
-            update_interval=timedelta(minutes=10),
-        )
-        self._bind_cooldown(config_entry)
+        for key in API_STATUS_AWS_KEYS:
+            self._api_error_counts[key] = 0
+            self._api_last_error_time[key] = None
 
     @property
     def api_status(self) -> dict[str, str]:
@@ -1212,6 +1133,12 @@ class KmaHubCoordinator(_ApiStatusMixin, DataUpdateCoordinator[dict[str, Any]]):
             status["aws"] = self._aggregate_aws_status()
         return status
 
+    def seed_aws_station(self, station: int, status: str) -> None:
+        """재시작 전의 마지막 결과로 시작한다. 새 시도가 아니므로 세지 않는다."""
+        self._aws_station_status[station] = (
+            _AWS_HUB_ERROR_SUMMARY if status.startswith("error") else status
+        )
+
     def record_aws_attempt(self, station: int, status: str) -> None:
         """AWS 관측소의 '실제 API 시도' 결과를 집계에 반영한다.
 
@@ -1220,10 +1147,7 @@ class KmaHubCoordinator(_ApiStatusMixin, DataUpdateCoordinator[dict[str, Any]]):
         """
         self._aws_station_status[station] = status
         if status.startswith("error"):
-            self._api_error_counts["aws"] = self._api_error_counts.get("aws", 0) + 1
-            self._api_last_error_time["aws"] = datetime.datetime.now(
-                datetime.timezone.utc
-            )
+            self._count_error("aws")
         self.async_update_listeners()
 
     def forget_aws_station(self, station: int) -> None:
@@ -1240,36 +1164,55 @@ class KmaHubCoordinator(_ApiStatusMixin, DataUpdateCoordinator[dict[str, Any]]):
             return "not_applied"
         return "ok"
 
-    async def _async_update_data(self) -> dict[str, Any]:
-        """최근 지진정보/태풍정보를 조회. 실패 시 이전 값을 유지."""
-        self._begin_update()
-        data: dict[str, Any] = dict(self.data or dict.fromkeys(API_STATUS_HUB_KEYS))
-        status: dict[str, str] = {}
 
-        (
-            (eq_obs, status["earthquake"]),
-            (typhoon_obs, status["typhoon"]),
-        ) = await asyncio.gather(
-            self._fetch_optional(
-                "earthquake",
-                "지진정보",
-                self.client.async_get_earthquake_recent,
-                previous=(self.data or {}).get("earthquake"),
-            ),
-            self._fetch_optional(
-                "typhoon",
-                "태풍정보",
-                self.client.async_get_typhoon_now,
-                previous=(self.data or {}).get("typhoon"),
-            ),
+class KmaHubCoordinator(_AwsStatusMixin, _ServiceCoordinator):
+    """지진/태풍 코디네이터 (허브 단위, Zone과 무관한 전국 데이터).
+
+    이미지가 아니라 구조화된 데이터라 KmaImageCoordinator와는 별도로 둔다.
+    """
+
+    def __init__(
+        self,
+        hass: HomeAssistant,
+        client: KmaApiClient,
+        config_entry: ConfigEntry,
+        guard: RequestGuard | None = None,
+    ) -> None:
+        self.client = client
+        super().__init__(
+            hass,
+            config_entry,
+            guard,
+            name=f"{DOMAIN}_hub",
+            prefix="hub",
+            services={
+                "earthquake": _Service(
+                    "지진정보",
+                    "earthquake",
+                    lambda: client.async_get_earthquake_recent(),
+                ),
+                # 활성 태풍이 없으면 빈 응답이 정상이다.
+                "typhoon": _Service(
+                    "태풍정보",
+                    "typhoon",
+                    lambda: client.async_get_typhoon_now(),
+                    keep_when_empty=False,
+                ),
+            },
         )
-        if eq_obs is not None:
-            data["earthquake"] = eq_obs
-        # 활성 태풍이 없는 것은 정상 상태이므로, API 호출 자체가 성공(ok)했다면
-        # 이전 값을 이어붙이지 않고 그대로 None(없음)으로 갱신한다.
-        if status["typhoon"] == "ok":
-            data["typhoon"] = typhoon_obs
+        self._init_aws_status()
 
-        data["api_status"] = status
-        self._record_api_status(status)
-        return data
+
+class KmaAwsStatusCoordinator(_AwsStatusMixin, DataUpdateCoordinator[dict[str, Any]]):
+    """지진/태풍을 모두 껐을 때 AWS 진단 센서만 맡는다. 스스로 요청하지 않는다."""
+
+    def __init__(self, hass: HomeAssistant, config_entry: ConfigEntry) -> None:
+        self._init_api_status([])
+        self._init_aws_status()
+        super().__init__(
+            hass, _LOGGER, config_entry=config_entry, name=f"{DOMAIN}_aws_status"
+        )
+        self.data = {}
+
+    async def _async_update_data(self) -> dict[str, Any]:
+        return self.data

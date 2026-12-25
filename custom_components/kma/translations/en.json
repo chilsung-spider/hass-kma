@@ -7,15 +7,24 @@
         "data": {
           "auth_key": "API Key (authKey)"
         }
+      },
+      "reauth_confirm": {
+        "title": "Enter a valid API key",
+        "description": "KMA rejected the saved APIhub key, so all requests are paused. Check the key under My Page at [apihub.kma.go.kr]({apihub_url}) and enter it here.",
+        "data": {
+          "auth_key": "API Key (authKey)"
+        }
       }
     },
     "error": {
       "invalid_auth": "Invalid API Key. Please verify your input.",
       "cannot_connect": "Failed to connect to the KMA server.",
-      "unknown": "Unknown error occurred."
+      "unknown": "Unknown error occurred.",
+      "requests_paused": "No request was sent, because KMA requests are paused (blocked connection or daily limit). Check the Connection status sensor for the next attempt time."
     },
     "abort": {
-      "already_configured": "This API key is already configured."
+      "already_configured": "This API key is already configured.",
+      "reauth_successful": "The API key was updated."
     },
     "create_entry": {
       "default": "Setup complete. Now open the integration and click **Add Zone** to add a location to receive weather and warnings for."
@@ -56,7 +65,7 @@
       "step": {
         "user": {
           "title": "Add an AWS Station",
-          "description": "Search by station name, region or number, then select from the list. Sensors update roughly every 5 minutes.",
+          "description": "Search by station name, region or number, then select from the list. Sensors update roughly every 5 minutes. Each station makes about 290 calls per day, so raise the daily call limit in the integration options first.",
           "data": {
             "aws_station_id": "Station"
           }
@@ -79,9 +88,16 @@
     "step": {
       "init": {
         "title": "KMA Integration Options",
-        "description": "Specify the refresh interval for weather data and warnings.",
+        "description": "Choose which APIhub services to call and how often. With the default services, one zone makes about 84 calls per day.",
         "data": {
-          "scan_interval": "Update Interval (minutes)"
+          "services": "Services",
+          "scan_interval": "Minimum interval (minutes)",
+          "daily_limit": "Daily call limit"
+        },
+        "data_description": {
+          "services": "Services that are off are never called, and their entities are not created.",
+          "scan_interval": "Slows down every service that would otherwise run more often. Rounded up to whole hours. Above 180, the current temperature comes from the forecast part of the time.",
+          "daily_limit": "No calls are made after this many in one day (Korean time). The last 50 are kept for current conditions."
         }
       }
     }
@@ -585,6 +601,21 @@
       },
       "error_count_aws": {
         "name": "AWS Observation API Error Count"
+      },
+      "calls_today": {
+        "name": "Calls today"
+      },
+      "connection_status": {
+        "name": "Connection status",
+        "state": {
+          "ok": "OK",
+          "blocked": "Blocked",
+          "daily_limit": "Daily limit reached",
+          "auth_error": "Invalid API key"
+        }
+      },
+      "last_successful_update": {
+        "name": "Last successful update"
       }
     },
     "binary_sensor": {
@@ -682,6 +713,9 @@
     "button": {
       "refresh": {
         "name": "Manual Refresh"
+      },
+      "recheck_access": {
+        "name": "Recheck API access"
       }
     },
     "image": {
@@ -705,6 +739,41 @@
       },
       "dust_satellite_image": {
         "name": "Dust Satellite Image"
+      }
+    }
+  },
+  "selector": {
+    "services": {
+      "options": {
+        "ncst": "Current conditions (temperature, humidity, wind, rain)",
+        "ultra": "6-hour forecast",
+        "village_forecast": "3-day hourly forecast (Village Forecast)",
+        "land_forecast": "Land forecast",
+        "marine_forecast": "Marine forecast",
+        "warning_now": "Weather warnings",
+        "pm10": "PM10",
+        "uv_index": "UV index",
+        "air_stagnation": "Atmospheric stagnation",
+        "oak_pollen": "Oak pollen",
+        "pine_pollen": "Pine pollen",
+        "weed_pollen": "Weed pollen",
+        "radar_precipitation": "Radar precipitation intensity",
+        "sfc_observation": "High-resolution surface observation",
+        "heat_wave_risk": "Heat wave impact forecast",
+        "cold_wave_risk": "Cold wave impact forecast",
+        "hazard_info": "Hazard information",
+        "weather_commentary": "Weather commentary",
+        "snow_depth": "Snow depth",
+        "pm10_hourly": "PM10 hourly statistics",
+        "radar": "Image: radar composite",
+        "satellite": "Image: satellite infrared",
+        "precipitation_forecast": "Image: precipitation forecast",
+        "satellite_visible": "Image: satellite visible",
+        "satellite_shortwave_ir": "Image: satellite shortwave infrared",
+        "satellite_water_vapor": "Image: satellite water vapor",
+        "dust_satellite": "Image: yellow dust satellite",
+        "earthquake": "Earthquake information",
+        "typhoon": "Typhoon information"
       }
     }
   }

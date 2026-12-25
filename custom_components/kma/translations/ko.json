@@ -7,15 +7,24 @@
         "data": {
           "auth_key": "인증키 (authKey)"
         }
+      },
+      "reauth_confirm": {
+        "title": "유효한 인증키 입력",
+        "description": "기상청이 저장된 APIhub 인증키를 거부해 모든 요청을 멈췄습니다. [apihub.kma.go.kr]({apihub_url})의 마이페이지에서 인증키를 확인해 입력하십시오.",
+        "data": {
+          "auth_key": "인증키 (authKey)"
+        }
       }
     },
     "error": {
       "invalid_auth": "인증키가 유효하지 않습니다. 입력값을 확인해 주세요.",
       "cannot_connect": "기상청 서버에 연결할 수 없습니다.",
-      "unknown": "알 수 없는 오류가 발생했습니다."
+      "unknown": "알 수 없는 오류가 발생했습니다.",
+      "requests_paused": "기상청 요청이 멈춰 있어(연결 차단 또는 하루 한도) 확인하지 못했습니다. 다음 시도 시각은 연결 상태 센서에서 확인해 주세요."
     },
     "abort": {
-      "already_configured": "해당 인증키는 이미 구성되어 있습니다."
+      "already_configured": "해당 인증키는 이미 구성되어 있습니다.",
+      "reauth_successful": "인증키를 변경했습니다."
     },
     "create_entry": {
       "default": "설정이 완료되었습니다. 이제 통합 화면에서 **지역(Zone) 추가**를 눌러 날씨·특보를 받을 위치를 추가하세요."
@@ -56,7 +65,7 @@
       "step": {
         "user": {
           "title": "AWS 관측소 추가",
-          "description": "관측소 이름, 지역 또는 번호로 검색한 뒤 목록에서 선택하세요. 센서는 약 5분마다 갱신됩니다.",
+          "description": "관측소 이름, 지역 또는 번호로 검색한 뒤 목록에서 선택하세요. 센서는 약 5분마다 갱신됩니다. 관측소 하나가 하루 약 290회 호출하므로, 먼저 통합 옵션에서 하루 호출 한도를 늘려 주세요.",
           "data": {
             "aws_station_id": "관측소"
           }
@@ -79,9 +88,16 @@
     "step": {
       "init": {
         "title": "기상청 연동 설정 옵션",
-        "description": "기상 데이터 및 특보 정보를 갱신할 주기를 지정합니다.",
+        "description": "호출할 APIhub 서비스와 주기를 지정합니다. 기본 서비스만 켜면 지역 하나당 하루 약 84회 호출합니다.",
         "data": {
-          "scan_interval": "갱신 주기 (분)"
+          "services": "서비스",
+          "scan_interval": "최소 간격 (분)",
+          "daily_limit": "하루 호출 한도"
+        },
+        "data_description": {
+          "services": "끈 서비스는 호출하지 않으며 해당 엔티티도 만들지 않습니다.",
+          "scan_interval": "이보다 자주 호출하는 서비스를 늦춥니다. 시간 단위로 올림합니다. 180분을 넘기면 현재 기온을 예보값으로 표시하는 시간이 생깁니다.",
+          "daily_limit": "하루(한국 시간)에 이 횟수를 넘겨 호출하지 않습니다. 마지막 50회는 현재 날씨에만 씁니다."
         }
       }
     }
@@ -585,6 +601,21 @@
       },
       "error_count_aws": {
         "name": "AWS 관측소 API 오류 수"
+      },
+      "calls_today": {
+        "name": "오늘 호출 수"
+      },
+      "connection_status": {
+        "name": "연결 상태",
+        "state": {
+          "ok": "정상",
+          "blocked": "차단됨",
+          "daily_limit": "하루 한도 도달",
+          "auth_error": "인증키 오류"
+        }
+      },
+      "last_successful_update": {
+        "name": "마지막 갱신 성공"
       }
     },
     "binary_sensor": {
@@ -682,6 +713,9 @@
     "button": {
       "refresh": {
         "name": "수동 갱신"
+      },
+      "recheck_access": {
+        "name": "API 접근 다시 확인"
       }
     },
     "image": {
@@ -705,6 +739,41 @@
       },
       "dust_satellite_image": {
         "name": "위성 황사 영상"
+      }
+    }
+  },
+  "selector": {
+    "services": {
+      "options": {
+        "ncst": "현재 날씨 (기온, 습도, 바람, 강수)",
+        "ultra": "초단기예보 (6시간)",
+        "village_forecast": "동네예보 (3일, 시간별)",
+        "land_forecast": "육상예보",
+        "marine_forecast": "해상예보",
+        "warning_now": "기상특보",
+        "pm10": "미세먼지(PM10)",
+        "uv_index": "자외선지수",
+        "air_stagnation": "대기정체지수",
+        "oak_pollen": "꽃가루(참나무)",
+        "pine_pollen": "꽃가루(소나무)",
+        "weed_pollen": "꽃가루(잡초류)",
+        "radar_precipitation": "레이더 강수강도",
+        "sfc_observation": "고해상도 지상관측",
+        "heat_wave_risk": "영향예보(폭염)",
+        "cold_wave_risk": "영향예보(한파)",
+        "hazard_info": "기상정보",
+        "weather_commentary": "날씨해설",
+        "snow_depth": "적설관측",
+        "pm10_hourly": "미세먼지 시간통계",
+        "radar": "이미지: 레이더 합성",
+        "satellite": "이미지: 위성 적외",
+        "precipitation_forecast": "이미지: 강수예측",
+        "satellite_visible": "이미지: 위성 가시광선",
+        "satellite_shortwave_ir": "이미지: 위성 단파적외",
+        "satellite_water_vapor": "이미지: 위성 수증기",
+        "dust_satellite": "이미지: 황사 위성",
+        "earthquake": "지진정보",
+        "typhoon": "태풍정보"
       }
     }
   }

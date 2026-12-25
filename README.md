@@ -6,15 +6,17 @@ Home Assistant custom integration for Korea Meteorological Administration (KMA) 
 **English** | [한국어](README.ko.md)
 
 <!-- hass-standards:badges:start -->
-[![Release](https://img.shields.io/github/v/release/eigger/hass-kma?style=flat)](https://github.com/eigger/hass-kma/releases)
-[![HACS Default](https://img.shields.io/badge/HACS-Default-41BDF5?style=flat)](#installation)
+[![Release](https://img.shields.io/github/v/release/chilsung-spider/hass-kma?style=flat)](https://github.com/chilsung-spider/hass-kma/releases)
+[![HACS Custom](https://img.shields.io/badge/HACS-Custom-41BDF5?style=flat)](#installation)
 [![Home Assistant minimum](https://img.shields.io/badge/HA-%E2%89%A5%202026.9.0-41BDF5?style=flat)](hacs.json)
-[![Tests](https://img.shields.io/github/actions/workflow/status/eigger/hass-kma/tests.yml?branch=main&style=flat&label=Tests)](https://github.com/eigger/hass-kma/actions/workflows/tests.yml)
-[![Validate](https://img.shields.io/github/actions/workflow/status/eigger/hass-kma/validate.yml?branch=main&style=flat&label=Validate)](https://github.com/eigger/hass-kma/actions/workflows/validate.yml)
-[![License](https://img.shields.io/github/license/eigger/hass-kma?style=flat)](LICENSE)
-[![Downloads](https://img.shields.io/github/downloads/eigger/hass-kma/latest/total?style=flat&color=41BDF5&label=Downloads)](https://github.com/eigger/hass-kma/releases)
+[![Tests](https://img.shields.io/github/actions/workflow/status/chilsung-spider/hass-kma/tests.yml?branch=main&style=flat&label=Tests)](https://github.com/chilsung-spider/hass-kma/actions/workflows/tests.yml)
+[![Validate](https://img.shields.io/github/actions/workflow/status/chilsung-spider/hass-kma/validate.yml?branch=main&style=flat&label=Validate)](https://github.com/chilsung-spider/hass-kma/actions/workflows/validate.yml)
+[![License](https://img.shields.io/github/license/chilsung-spider/hass-kma?style=flat)](LICENSE)
+[![Downloads](https://img.shields.io/github/downloads/chilsung-spider/hass-kma/latest/total?style=flat&color=41BDF5&label=Downloads)](https://github.com/chilsung-spider/hass-kma/releases)
 <!-- hass-standards:badges:end -->
 <!-- hass-standards:header:end -->
+
+> This is a fork of [eigger/hass-kma](https://github.com/eigger/hass-kma) by [@eigger](https://github.com/eigger), who wrote the integration. The fork limits how often KMA APIhub is called.
 
 Home Assistant custom integration for Korea Meteorological Administration (KMA) APIhub services (`apihub.kma.go.kr`). Delivers real-time weather observations, detailed station measurements, short- and mid-term forecasts, life weather indices (PM10, UV, atmospheric stagnation, pollen risk), severe weather advisories, and radar/satellite imagery.
 
@@ -42,7 +44,7 @@ Home Assistant custom integration for Korea Meteorological Administration (KMA) 
   * Real-time 5-minute ground PM10 observations from the nearest station (`pm10`) with Ministry of Environment standard grade (`pm10_grade`). Hourly average/min/max statistics (`pm10_hourly_avg`) are also provided.
 * **UV Index / Atmospheric Stagnation / Pollen Risk Indices**
   * Fetched via KMA living and health weather index APIs with the same authKey.
-  * UV and air stagnation update every 3 hours. Pollen risk (oak, pine, weeds) updates twice daily during seasonal periods; reports unavailable outside active seasons.
+  * KMA issues UV and air stagnation every 3 hours, and pollen risk (oak, pine, weeds) twice daily during seasonal periods. Pollen sensors have no data outside active seasons.
 * **Radar Precipitation Intensity & Radar / Satellite Images**
   * Zone-based radar reflectivity (dBZ) numeric sensor.
   * Provides composite radar images, GK2A satellite images (IR, visible, shortwave IR, water vapor), 60-minute precipitation forecast (QPF), and satellite Asian dust images directly as Home Assistant `image` entities for Picture Entity cards.
@@ -57,7 +59,10 @@ Home Assistant custom integration for Korea Meteorological Administration (KMA) 
 * **Severe Weather Safety Sensor (`binary_sensor.kma_*_warning`)**
   * Instantly turns `on` when severe weather warnings (heavy rain, heavy snow, gale, heatwave, coldwave, typhoon, yellow dust, etc.) are issued for the registered region, exposing details and count as attributes.
 * **API Authorization & Health Diagnostics**
-  * Automatically creates diagnostic sensors for every configured API tracking approval status (`binary_sensor.kma_activation_*`) and cumulative error counts (`sensor.kma_error_count_*`).
+  * Shows calls made today, connection status and the last successful update.
+  * Automatically creates diagnostic sensors for every enabled API tracking approval status (`binary_sensor.kma_activation_*`) and cumulative error counts (`sensor.kma_error_count_*`).
+* **Low Request Volume**
+  * Calls only the services you choose, about 84 times a day by default, with a daily limit and an automatic stop when KMA cannot be reached.
 * **Seamless Multi-Zone & AWS Station Setup**
   * Select any Home Assistant Zone (`zone.*`) to automatically calculate grid coordinates (nx, ny) and match the optimal forecast region.
   * Search and add any of 720 built-in KMA ASOS/AWS/Gyeonggi-do (SG) automated weather observation stations for 1-minute real-time telemetry.
@@ -74,11 +79,11 @@ Home Assistant custom integration for Korea Meteorological Administration (KMA) 
 ## Installation
 
 <!-- hass-standards:installation:start -->
-[![Open your Home Assistant instance and open a repository inside the Home Assistant Community Store.](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=eigger&repository=hass-kma)
+[![Open your Home Assistant instance and open a repository inside the Home Assistant Community Store.](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=chilsung-spider&repository=hass-kma&category=integration)
 <!-- hass-standards:installation:end -->
 
 1. Click the badge above to open the repository in Marketplace.
-2. If you need to add it yourself, go to **Settings → Marketplace → Add from link** and enter <https://github.com/eigger/hass-kma>. Connect GitHub if prompted.
+2. If you need to add it yourself, go to **Settings → Marketplace → Add from link** and enter <https://github.com/chilsung-spider/hass-kma>. Connect GitHub if prompted.
 3. Select **Install**. Restart Home Assistant if prompted, then continue to [Configuration](#configuration).
 
 <a name="-configuration--usage"></a>
@@ -90,7 +95,45 @@ Home Assistant custom integration for Korea Meteorological Administration (KMA) 
 3. Enter your **authKey**.
 4. In the integration card, click **Add Zone** to register your location. The integration automatically converts zone coordinates into KMA grid values and binds forecast areas.
 5. **Add AWS Station (Optional)**: Click **Add Station** to search the built-in catalog of 720 observation stations by name, region, or station ID.
-6. **Configure Options**: Click **Configure** on the integration card to adjust scan intervals (5 to 180 minutes; default: 10 minutes).
+6. **Choose services and limits (Optional)**: Click **Configure** on the integration card. See [Services, call limits and defaults](#services-call-limits-and-defaults).
+
+### Services, call limits and defaults
+
+KMA APIhub blocks clients that call it too often, so the integration calls only the services you choose, on a fixed schedule. Click **Configure** on the integration card to change these options:
+
+| Option | Default | Range |
+| --- | --- | --- |
+| **Services** | Current conditions, 6-hour forecast, Village Forecast, Land forecast, Weather warnings | Any of the 29 services |
+| **Minimum interval** | 60 minutes | 60–720 minutes |
+| **Daily call limit** | 300 calls | 50–5,000 calls |
+
+With the defaults, one zone makes about 84 calls on a normal day:
+
+| Service | Interval | Calls per day |
+| --- | --- | --- |
+| Current conditions (`getUltraSrtNcst`) | 1 hour | 24 |
+| 6-hour forecast (`getUltraSrtFcst`) | 1 hour | 24 |
+| Weather warnings (`wrn_now_data.php`) | 1 hour | 24 |
+| Village Forecast (`getVilageFcst`) | 3 hours | 8 |
+| Land forecast (`fct_afs_dl.php`) | 6 hours | 4 |
+| Any other service you turn on | 3 hours | 8 each |
+
+* Services that are off are never called, and their entities are not created. Turn a service back on and its entities return with the same IDs.
+* Calls are made at about 10 minutes to the hour, plus a delay of up to 3 minutes that is fixed for each installation.
+* **Minimum interval** slows down services that would run more often. It never speeds one up, and it is rounded up to whole hours. Above 180 minutes, the current temperature comes from the forecast part of the time.
+* Each extra zone adds its own calls. Image, earthquake and typhoon services are called once for all zones.
+* An AWS station makes about 290 calls per day. With the default limit of 300, one station uses up the calls that forecasts need, so raise **Daily call limit** by 300 for each station.
+* The daily limit counts every request to `apihub.kma.go.kr`, failed ones included, and resets at midnight Korean time. The last 50 calls are kept for current conditions.
+* **Manual refresh** fetches each service at most once every 10 minutes and respects all limits.
+* Upgrading from 2.2.1 or earlier resets a saved interval to 60 minutes once, and turns on only the default services.
+
+### When KMA cannot be reached
+
+* After 3 failed connections in a row, or one "too many requests" answer (HTTP 429), all calls stop. The integration tries one call after 30 minutes, one shortly after midnight Korean time, and then one every 6 hours. Normal updates resume after the first success.
+* A service that answers "application required" (403) is not called again for 24 hours. After your application is approved, press **Recheck API access** on the KMA APIhub device to try at once.
+* If KMA rejects the API key, all calls stop and Home Assistant asks for a new key.
+* Call counts, waiting times and the last received data survive restarts and reloads.
+* When the last observation is more than 3 hours old, current values come from the Village Forecast. If no forecast covers the current hour, they become unavailable. The `observed_at` attribute of the temperature sensor and the weather entity shows the observation time.
 
 ---
 
@@ -99,7 +142,8 @@ Home Assistant custom integration for Korea Meteorological Administration (KMA) 
 ## APIhub access
 
 1. Register and sign in at the [KMA APIhub Portal](https://apihub.kma.go.kr/).
-2. Navigate to API Search or My Page, search for the following APIs, and click **Apply for Use (활용신청)**:
+2. Navigate to API Search or My Page, search for the APIs below, and click **Apply for Use (활용신청)**. You only need those for the services you turn on:
+    * Ultra-Short-Term Observation and Forecast (`getUltraSrtNcst`, `getUltraSrtFcst`)
     * Village Forecast (`getVilageFcst`)
     * Short-Term Land Forecast (`fct_afs_dl.php`)
     * Short-Term Marine Forecast (`fct_afs_do.php`)
@@ -126,6 +170,9 @@ Home Assistant custom integration for Korea Meteorological Administration (KMA) 
 ### Diagnostic sensors
 
 The integration automatically creates diagnostic entities under the KMA APIhub device:
+* **Calls today** counts the requests sent since midnight Korean time. The `by_service` attribute gives the count for each service.
+* **Connection status** is `ok`, `blocked`, `daily_limit` or `auth_error`. The `next_attempt` attribute gives the time of the next call.
+* **Last successful update** is the time of the last normal answer.
 * `binary_sensor.kma_activation_<api>` is `on` when the API responds normally and `off` when access is missing (403) or the request fails. The `status` attribute gives the result, such as `ok`, `not_applied` or `error: ...`.
 * `sensor.kma_error_count_<api>` reports the error count, `last_error_time` and `current_status`.
 
@@ -170,7 +217,7 @@ mode: single
 
 ### Local weather and forecasts
 
-Updates every 10 min unless noted.
+Entities are created only for [enabled services](#services-call-limits-and-defaults), which also sets how often they update.
 
 | Entity | Source and example |
 | --- | --- |
@@ -213,7 +260,7 @@ Updates every 10 min unless noted.
 
 ### Nationwide feeds and imagery
 
-Updates every 10 min.
+Updates every 3 hours. All of these services are off by default.
 
 | Entity | Source and example |
 | --- | --- |
@@ -281,7 +328,7 @@ Uses real-time 5-minute ground observations from the nearest active station.
 
 ### Radar Precipitation Intensity & Imagery Gallery
 * **Radar Intensity (dBZ)**: Reflectivity value queried by administrative zone. Categorized into 6 human-friendly levels via `radar_precipitation_grade`: None, Drizzle, Light Rain, Moderate Rain, Heavy Rain, Torrential Rain.
-* **Image Entities**: 7 live PNG channels updating every ~10 minutes.
+* **Image Entities**: 7 PNG channels updating every 3 hours. All are off by default.
 
 **Sample Images** (Live samples retrieved via APIhub authKey):
 
@@ -298,7 +345,7 @@ Uses real-time 5-minute ground observations from the nearest active station.
 | ![Satellite SWIR Sample](https://raw.githubusercontent.com/eigger/hass-kma/main/docs/images/satellite_shortwave_ir_sample.png) | ![Satellite WV Sample](https://raw.githubusercontent.com/eigger/hass-kma/main/docs/images/satellite_water_vapor_sample.png) |
 
 ### UV Index / Atmospheric Stagnation / Pollen Risk
-* `uv_index` (3-hour interval) + `uv_index_grade` (Low / Moderate / High / Very High / Extreme according to WHO standards).
+* `uv_index` + `uv_index_grade` (Low / Moderate / High / Very High / Extreme according to WHO standards).
 * `air_stagnation_index` + `air_stagnation_grade` (Numerical scale mapped to diffusion quality).
 * `oak_pollen_risk` / `pine_pollen_risk` / `weed_pollen_risk`: Seasonal health indices (Oak/Pine in March–June, Weeds in August–October). Includes tomorrow and day-after-tomorrow outlooks in attributes.
 
@@ -324,7 +371,7 @@ GK2A satellite Asian Dust (IDI) imagery (`image.kma_dust_satellite_image`).
 ### AWS 1-Minute Station Telemetry (Optional)
 Supports real-time 1-minute telemetry from 720 built-in ASOS/AWS/SG stations across South Korea:
 * **Isolated Subentry**: Add or remove weather stations independently from your location zones.
-* **Fixed 5-minute Polling**: Throttled to ~301 seconds to protect rate limits and prevent duplicate calls.
+* **Fixed 5-minute Polling**: About 290 calls per station per day. They count towards the daily call limit, so [raise it](#services-call-limits-and-defaults) before adding a station.
 * **Resilience**: Cached observations persist across network disruptions and Home Assistant reboots until fresh data arrives (`observation_fresh` flag indicates data timeliness).
 
 ---
@@ -352,8 +399,7 @@ Supports real-time 1-minute telemetry from 720 built-in ASOS/AWS/SG stations acr
 <!-- hass-standards:support:start -->
 ## Support
 
-- [Issues](https://github.com/eigger/hass-kma/issues): Report bugs or request features.
-- [Discussions](https://github.com/eigger/hass-kma/discussions): Ask questions and share your experience.
+- [Issues](https://github.com/chilsung-spider/hass-kma/issues): Report bugs or request features.
 <!-- hass-standards:support:end -->
 
 <!-- hass-standards:related-projects:start -->

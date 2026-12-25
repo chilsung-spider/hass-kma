@@ -30,9 +30,13 @@ from homeassistant.util import dt as dt_util
 from .api import LandForecast, VillageForecast
 from .const import DOMAIN
 from .coordinator import KmaForecastCoordinator
-from .helpers import parse_pcp
+from .helpers import now_kst, parse_pcp
 
 _LOGGER = logging.getLogger(__name__)
+
+# 현재 날씨나 예보를 채우는 서비스. 모두 꺼져 있으면 날씨 엔티티를 만들지 않는다.
+WEATHER_SERVICES = {"ncst", "ultra", "village_forecast", "land_forecast"}
+CURRENT_SERVICES = {"ncst", "village_forecast"}
 
 
 # 하늘상태 및 강수형태 기반 날씨 상태 매핑 함수
@@ -241,6 +245,8 @@ async def async_setup_entry(
     """Zone 서브엔트리별 날씨 엔티티 추가."""
     store = hass.data[DOMAIN][entry.entry_id]
     for subentry_id, coordinator in store["coordinators"].items():
+        if WEATHER_SERVICES.isdisjoint(coordinator.services):
+            continue
         subentry = entry.subentries[subentry_id]
         async_add_entities(
             [KmaWeather(coordinator, subentry)],
@@ -277,6 +283,17 @@ class KmaWeather(CoordinatorEntity[KmaForecastCoordinator], WeatherEntity):
             via_device_id=coordinator.hub_device_id,
         )
 
+    @property
+    def available(self) -> bool:
+        """쓸 수 있는 현재값이 없으면 오래된 값을 보여주지 않고 unavailable로 둔다.
+
+        현재값을 주는 서비스를 모두 끈 경우에는 예보만 보여준다.
+        """
+        return super().available and (
+            CURRENT_SERVICES.isdisjoint(self.coordinator.services)
+            or self.coordinator.get_current().source != "none"
+        )
+
     def _is_night(self) -> bool:
         """낮/밤 판단."""
         sun_state = self.hass.states.get("sun.sun")
@@ -284,7 +301,7 @@ class KmaWeather(CoordinatorEntity[KmaForecastCoordinator], WeatherEntity):
             return sun_state.state == "below_horizon"
 
         # sun 엔티티가 없는 경우 현재 시간 기준으로 판단 (오후 6시 ~ 오전 6시)
-        now_hour = datetime.datetime.now().astimezone().hour
+        now_hour = now_kst().hour
         return now_hour < 6 or now_hour >= 18
 
     def _is_night_at_hour(self, hour: int) -> bool:
@@ -349,8 +366,16 @@ class KmaWeather(CoordinatorEntity[KmaForecastCoordinator], WeatherEntity):
 
     def _get_daily_forecasts(self) -> list[Forecast] | None:
         """일별 예보 생성."""
-        village: list[VillageForecast] = self.coordinator.data.get("village", [])
-        land: list[LandForecast] = self.coordinator.data.get("land", [])
+        # 갱신이 멈춰 있어도 지난 날짜의 예보는 내놓지 않는다.
+        today = now_kst().strftime("%Y%m%d")
+        village: list[VillageForecast] = [
+            vf
+            for vf in self.coordinator.data.get("village", [])
+            if vf.fcst_date >= today
+        ]
+        land: list[LandForecast] = [
+            lf for lf in self.coordinator.data.get("land", []) if lf.tm_ef[:8] >= today
+        ]
         return aggregate_daily_forecasts(village, land)
 
     async def async_forecast_daily(self) -> list[Forecast] | None:
@@ -363,8 +388,11 @@ class KmaWeather(CoordinatorEntity[KmaForecastCoordinator], WeatherEntity):
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
-        """추가 속성 반환 (예보요약, 특보목록)."""
-        attrs = {}
+        """추가 속성 반환 (관측시각, 예보요약, 특보목록)."""
+        observed_at = self.coordinator.get_current().observed_at
+        attrs: dict[str, Any] = {
+            "observed_at": observed_at.isoformat() if observed_at else None
+        }
 
         # 1. 육상예보 요약
         land = self.coordinator.data.get("land", [])

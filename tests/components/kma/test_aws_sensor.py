@@ -296,6 +296,8 @@ def _setup(aws_coordinators, coordinators=None):
         subentry_id="sub-1", title="Home", data={"zone_name": "Home"}
     )
     store = {
+        "guard": MagicMock(),
+        "aws_status_coordinator": MagicMock(),
         "coordinators": coordinators or {},
         "aws_coordinators": aws_coordinators,
         "hub_device_id": "hub-1",
@@ -316,17 +318,16 @@ def _setup(aws_coordinators, coordinators=None):
 
 def test_setup_adds_sixteen_aws_sensors_when_opted_in() -> None:
     aws = {"sub-1": _coordinator(_obs())}
-    entities = _setup(aws)
+    entities = [e for e in _setup(aws) if isinstance(e, KmaAwsSensor)]
 
     assert len(entities) == 16
-    assert all(isinstance(entity, KmaAwsSensor) for entity in entities)
     assert {entity._attr_unique_id for entity in entities} == {
         f"entry-1_aws_108_{key.removeprefix('aws_')}" for key in EXPECTED_KEYS
     }
 
 
 def test_setup_creates_no_aws_entities_without_station_id() -> None:
-    assert _setup({}) == []
+    assert not any(isinstance(entity, KmaAwsSensor) for entity in _setup({}))
 
 
 def test_setup_passes_config_subentry_id_for_aws_entities() -> None:
@@ -335,6 +336,8 @@ def test_setup_passes_config_subentry_id_for_aws_entities() -> None:
         subentry_id="sub-1", title="Home", data={"zone_name": "Home"}
     )
     store = {
+        "guard": MagicMock(),
+        "aws_status_coordinator": MagicMock(),
         "coordinators": {},
         "aws_coordinators": {"sub-1": _coordinator(_obs())},
         "hub_device_id": "hub-1",
@@ -351,8 +354,9 @@ def test_setup_passes_config_subentry_id_for_aws_entities() -> None:
 
     asyncio.run(async_setup_entry(hass, entry, _add))
 
-    assert len(calls) == 1
-    assert calls[0][1].get("config_subentry_id") == "sub-1"
+    aws_calls = [c for c in calls if any(isinstance(e, KmaAwsSensor) for e in c[0])]
+    assert len(aws_calls) == 1
+    assert aws_calls[0][1].get("config_subentry_id") == "sub-1"
 
 
 def test_aws_object_id_names_cover_all_sensors() -> None:

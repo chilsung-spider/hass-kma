@@ -62,7 +62,9 @@ async def async_setup_entry(
     가리키는 엔티티를 각 Zone 디바이스에 나눠 배치할 뿐이다.
     """
     store = hass.data[DOMAIN][entry.entry_id]
-    coordinator: KmaImageCoordinator = store["image_coordinator"]
+    coordinator: KmaImageCoordinator | None = store["image_coordinator"]
+    if coordinator is None:
+        return
 
     for subentry_id in store.get("coordinators", {}):
         subentry = entry.subentries[subentry_id]
@@ -77,6 +79,8 @@ async def async_setup_entry(
 
         entities = []
         for entity_cls in _IMAGE_ENTITY_CLASSES:
+            if entity_cls._data_key not in coordinator.services:
+                continue
             entities.append(
                 entity_cls(
                     hass,
@@ -149,7 +153,9 @@ class _KmaBaseImage(CoordinatorEntity[KmaImageCoordinator], ImageEntity):
         if img is not None and img.data != self._last_bytes:
             self._last_bytes = img.data
             self.content_type = img.content_type
-            self._attr_image_last_updated = dt_util.utcnow()
+            self._attr_image_last_updated = (
+                self.coordinator.received_at(self._data_key) or dt_util.utcnow()
+            )
         super()._handle_coordinator_update()
 
     async def async_image(self) -> bytes | None:
